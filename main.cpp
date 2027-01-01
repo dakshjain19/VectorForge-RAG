@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <tuple>
 #include <cstdlib>
+#include <cctype>
 #include <stdexcept>
 
 static const int DIMS = 16;   // demo vectors
