@@ -6,6 +6,10 @@ services:
     environment:
       SERVER_HOST: 0.0.0.0
       OLLAMA_HOST: ollama
+      # This Compose stack is bound to localhost and used for development/CI.
+      # Keep it writable so ingestion and cleanup can be integration-tested.
+      # The public Docker image retains PUBLIC_DEMO=true by default.
+      PUBLIC_DEMO: "false"
     volumes:
       - vector_data:/app/data
     depends_on:
