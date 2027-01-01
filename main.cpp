@@ -1335,7 +1335,7 @@ OllamaClient ollama(ollamaHost, 11434);
         }
 
         // Step 2: retrieve top-k relevant chunks
-        auto hits = docDB.search(qEmb, k);
+        auto hits = docDB.search(qEmb, k, question);
 
         // Step 3: build prompt
         std::ostringstream ctx;
