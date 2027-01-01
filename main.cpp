@@ -782,6 +782,43 @@ public:
     }
 };
 
+// Lightweight lexical signal used to rerank the dense candidate pool.
+// This is deliberately dependency-free; dense similarity remains the primary signal.
+std::vector<std::string> retrievalTokens(const std::string& text) {
+    static const std::set<std::string> stop = {
+        "the","and","for","that","with","from","this","what","which","when",
+        "where","does","how","why","can","should","into","are","was","were",
+        "use","using","has","have","its","their","your","about","than","then"
+    };
+    std::vector<std::string> tokens;
+    std::string token;
+    auto flush = [&]() {
+        if (token.size() > 2 && !stop.count(token)) tokens.push_back(token);
+        token.clear();
+    };
+    for (unsigned char ch : text) {
+        if (std::isalnum(ch)) token.push_back(static_cast<char>(std::tolower(ch)));
+        else flush();
+    }
+    flush();
+    return tokens;
+}
+
+float lexicalCoverage(const std::vector<std::string>& queryTokens,
+                      const std::string& title, const std::string& text) {
+    if (queryTokens.empty()) return 0.0f;
+    const auto titleTokens = retrievalTokens(title);
+    const auto bodyTokens = retrievalTokens(text);
+    std::set<std::string> titleSet(titleTokens.begin(), titleTokens.end());
+    std::set<std::string> bodySet(bodyTokens.begin(), bodyTokens.end());
+    float matched = 0.0f;
+    for (const auto& token : queryTokens) {
+        if (titleSet.count(token)) matched += 1.5f;
+        else if (bodySet.count(token)) matched += 1.0f;
+    }
+    return std::min(1.0f, matched / (1.5f * queryTokens.size()));
+}
+
 // =====================================================================
 //  DOCUMENT DATABASE  — HNSW over real Ollama embeddings
 // =====================================================================
@@ -886,20 +923,37 @@ public:
         return ids;
     }
 
-    // Semantic search — returns top-k most similar chunks
+    // Hybrid retrieval: retrieve a wider dense candidate pool, then rerank it
+    // using cosine similarity plus title/body lexical coverage.
     std::vector<std::pair<float, DocItem>> search(
-        const std::vector<float>& q, int k, float max_dist = 0.7f)
+        const std::vector<float>& q, int k, const std::string& queryText)
     {
         std::lock_guard<std::mutex> lk(mu);
         if (store.empty() || q.size() != static_cast<size_t>(dims) ||
             !std::all_of(q.begin(), q.end(), [](float x){ return std::isfinite(x); })) return {};
-        auto raw = (store.size() < 10)
-                   ? bf.knn(q, k, cosine)
-                   : hnsw.knn(q, k, 50, cosine);
-        std::vector<std::pair<float, DocItem>> out;
-        for (auto& [d, id] : raw)
-            if (store.count(id) && d <= max_dist) out.push_back({d, store[id]});
-        return out;
+
+        const int candidateCount = std::min<int>(static_cast<int>(store.size()),
+                                                  std::max(80, k * 20));
+        // Exact search is affordable for small corpora; HNSW is used at scale.
+        auto raw = (store.size() <= 256)
+                   ? bf.knn(q, candidateCount, cosine)
+                   : hnsw.knn(q, candidateCount, std::max(200, candidateCount * 2), cosine);
+
+        const auto queryTokens = retrievalTokens(queryText);
+        std::vector<std::pair<float, DocItem>> ranked;
+        ranked.reserve(raw.size());
+        for (const auto& [denseDistance, id] : raw) {
+            auto it = store.find(id);
+            if (it == store.end()) continue;
+            const float semantic = std::clamp(1.0f - denseDistance, 0.0f, 1.0f);
+            const float lexical = lexicalCoverage(queryTokens, it->second.title, it->second.text);
+            const float score = 0.78f * semantic + 0.22f * lexical;
+            ranked.push_back({1.0f - score, it->second});
+        }
+        std::sort(ranked.begin(), ranked.end(),
+                  [](const auto& a, const auto& b){ return a.first < b.first; });
+        if (static_cast<int>(ranked.size()) > k) ranked.resize(k);
+        return ranked;
     }
 
     bool remove(int id) {
@@ -1249,7 +1303,7 @@ OllamaClient ollama(ollamaHost, 11434);
             res.set_content("{\"error\":\"Ollama unavailable\"}", "application/json"); return;
         }
 
-        auto hits = docDB.search(qEmb, k);
+        auto hits = docDB.search(qEmb, k, question);
 
         std::ostringstream ss;
         ss << "{\"contexts\":[";
@@ -1289,14 +1343,17 @@ OllamaClient ollama(ollamaHost, 11434);
                 << hits[i].second.text << "\n\n";
         }
         std::string prompt =
-            "You are a helpful assistant. Answer the user's question directly. "
-            "Use the provided context if it contains relevant information. "
-            "If it doesn't, just use your own general knowledge. "
-            "IMPORTANT: Do NOT mention the 'context', 'provided text', or say things like 'the context doesn't mention'. "
-            "Just answer the question naturally.\n\n"
-            "Context:\n" + ctx.str() +
+            "You are a precise retrieval-grounded assistant. Answer using ONLY facts "
+            "supported by the supplied passages. Do not use outside knowledge to fill "
+            "gaps and do not invent names, numbers, steps, or API behavior. "
+            "If the passages do not contain enough evidence, say exactly: "
+            "I could not find that information in the indexed documents. "
+            "Be concise but complete. Explain the relevant mechanism in clear steps "
+            "when the question asks how something works. Cite supporting passage "
+            "numbers inline like [1] or [2].\n\n"
+            "Retrieved passages:\n" + ctx.str() +
             "Question: " + question + "\n\n"
-            "Answer:";
+            "Evidence-based answer:";
 
         // Step 4: generate answer
         auto answer = ollama.generate(prompt);
