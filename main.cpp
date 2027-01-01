@@ -775,7 +775,8 @@ public:
         cli.set_read_timeout(180, 0);   // LLMs can be slow
         std::string body = "{\"model\":\"" + genModel + "\","
                            "\"prompt\":\"" + esc(prompt) + "\","
-                           "\"stream\":false}";
+                           "\"stream\":false,"
+                           "\"options\":{\"temperature\":0.1,\"top_p\":0.9,\"num_predict\":512}}";
         auto res = cli.Post("/api/generate", body, "application/json");
         if (!res || res->status != 200)
             return "ERROR: Ollama unavailable. Run: ollama serve";
