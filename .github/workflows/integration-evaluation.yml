@@ -54,7 +54,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - name: Start VectorForge and Ollama
+      - name: Start isolated writable integration stack (VectorForge + Ollama)
         run: docker compose up -d --build
       - name: Wait for application and Ollama models
         run: |
@@ -69,6 +69,8 @@ jobs:
           done
           docker compose logs
           exit 1
+      # The Compose service explicitly disables PUBLIC_DEMO for this isolated,
+      # localhost-only test stack. The published Docker image remains read-only.
       - name: Run expanded RAG retrieval and answer evaluation
         run: python3 evaluation/rag_eval.py --base-url http://127.0.0.1:8080 --generation-sample 10
       - name: Capture service logs
