@@ -1324,7 +1324,7 @@ OllamaClient ollama(ollamaHost, 11434);
     svr.Post("/doc/ask", [&](const httplib::Request& req, httplib::Response& res) {
         cors(res);
         auto question = extractStr(req.body, "question");
-        int  k        = extractInt(req.body, "k", 3);
+        int  k        = std::clamp(extractInt(req.body, "k", 3), 1, 20);
         if (question.empty()) {
             res.set_content("{\"error\":\"need question\"}", "application/json"); return;
         }
@@ -1337,6 +1337,17 @@ OllamaClient ollama(ollamaHost, 11434);
 
         // Step 2: retrieve top-k relevant chunks
         auto hits = docDB.search(qEmb, k, question);
+
+        // No evidence means no generation call: return the documented abstention
+        // while preserving the existing response schema.
+        if (hits.empty()) {
+            std::ostringstream empty;
+            empty << "{\\"answer\\":" << jS("I could not find that information in the indexed documents.")
+                  << ",\\"model\\":" << jS(ollama.genModel)
+                  << ",\\"contexts\\":[],\\"docCount\\":" << docDB.size() << '}';
+            res.set_content(empty.str(), "application/json");
+            return;
+        }
 
         // Step 3: build prompt
         std::ostringstream ctx;
