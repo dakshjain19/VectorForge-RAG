@@ -18,6 +18,7 @@
 #include <fstream>
 #include <climits>
 #include <cstdint>
+#include <limits>
 #include <filesystem>
 #include <tuple>
 #include <cstdlib>
@@ -209,6 +210,10 @@ class KDTree {
 
 public:
     explicit KDTree(int d) : dims(d) {}
+    KDTree(const KDTree&) = delete;
+    KDTree& operator=(const KDTree&) = delete;
+    KDTree(KDTree&&) = delete;
+    KDTree& operator=(KDTree&&) = delete;
     ~KDTree() { destroy(root); }
 
     void insert(const VectorItem& v) { root = ins(root, v, 0); }
@@ -249,8 +254,12 @@ class HNSW {
     std::mt19937 rng;
 
     int randLevel() {
+        // uniform_real_distribution may return exactly zero; log(0) is
+        // infinite and converting it to int is undefined. Keep the sample
+        // strictly positive while preserving the intended exponential law.
         std::uniform_real_distribution<float> u(0.0f, 1.0f);
-        return (int)std::floor(-std::log(u(rng)) * mL);
+        const float sample = std::max(u(rng), std::numeric_limits<float>::epsilon());
+        return static_cast<int>(std::floor(-std::log(sample) * mL));
     }
 
     std::vector<std::pair<float,int>> searchLayer(
@@ -1006,6 +1015,9 @@ OllamaClient ollama(ollamaHost, 11434);
                             << "  gen model: "   << ollama.genModel << std::endl;
 
     httplib::Server svr;
+    // Bound untrusted request bodies before parsing or embedding. The UI's
+    // normal document workflow remains far below this 1 MiB ceiling.
+    svr.set_payload_max_length(1024 * 1024);
 
     const char* publicDemoEnv = std::getenv("PUBLIC_DEMO");
     const bool publicDemo = publicDemoEnv && std::string(publicDemoEnv) == "true";

@@ -10,7 +10,7 @@ PID=$!
 cleanup() {
   kill "$PID" 2>/dev/null || true
   wait "$PID" 2>/dev/null || true
-  rm -f /tmp/vectorforge-db /tmp/vectorforge-test.log /tmp/vectorforge-status.json /tmp/vectorforge-invalid.json /tmp/vectorforge-origin.json
+  rm -f /tmp/vectorforge-db /tmp/vectorforge-test.log /tmp/vectorforge-status.json /tmp/vectorforge-invalid.json /tmp/vectorforge-origin.json /tmp/vectorforge-oversize.txt
 }
 trap cleanup EXIT
 
@@ -33,6 +33,11 @@ CODE="$(curl -sS -o /tmp/vectorforge-invalid.json -w '%{http_code}' -X POST http
 test "$CODE" = "400"
 ! curl -fsS http://127.0.0.1:8080/items | grep -q '"metadata":"bad"'
 
+# Reject oversized request bodies before JSON parsing or expensive processing.
+head -c 1048577 /dev/zero | tr '\\0' 'x' >/tmp/vectorforge-oversize.txt
+CODE="$(curl -sS -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/insert -H 'Content-Type: application/json' --data-binary @/tmp/vectorforge-oversize.txt)"
+test "$CODE" = "413"
+
 CODE="$(curl -sS -o /tmp/vectorforge-origin.json -w '%{http_code}' -H 'Origin: https://attacker.example' http://127.0.0.1:8080/status)"
 test "$CODE" = "403"
 
@@ -44,5 +49,15 @@ SERVER_HOST=127.0.0.1 OLLAMA_HOST=127.0.0.1 /tmp/vectorforge-db >> /tmp/vectorfo
 PID=$!
 wait_for_server
 curl -fsS http://127.0.0.1:8080/items | grep -q 'persistence-smoke-test'
+
+# The public image must reject all state-changing requests server-side.
+kill "$PID"
+wait "$PID" 2>/dev/null || true
+PUBLIC_DEMO=true SERVER_HOST=127.0.0.1 OLLAMA_HOST=127.0.0.1 /tmp/vectorforge-db >> /tmp/vectorforge-test.log 2>&1 &
+PID=$!
+wait_for_server
+CODE="$(curl -sS -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/insert -H 'Content-Type: application/json' --data '{"metadata":"must-not-write","category":"test","embedding":[0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1]}')"
+test "$CODE" = "403"
+! curl -fsS http://127.0.0.1:8080/items | grep -q 'must-not-write'
 
 echo "VectorForge-RAG build and API smoke tests passed."
