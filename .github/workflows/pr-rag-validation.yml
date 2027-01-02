@@ -10,6 +10,7 @@ on:
       - "Dockerfile"
       - "ollama-entrypoint.sh"
       - ".github/workflows/pr-rag-validation.yml"
+      - "README.md"
 
 permissions:
   contents: read
