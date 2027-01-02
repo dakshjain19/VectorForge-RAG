@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "Dockerfile"
+      - "docker-entrypoint.sh"
       - "main.cpp"
       - "index.html"
       - ".github/workflows/docker-runtime-validation.yml"
@@ -20,10 +21,21 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build production image
         run: docker build -t vectorforge-rag:pr .
-      - name: Start read-only demo container
+      - name: Verify upgrade from a root-owned data volume
         run: |
-          docker run -d --name vectorforge-pr -p 127.0.0.1:8080:8080 vectorforge-rag:pr
-          trap 'docker rm -f vectorforge-pr >/dev/null 2>&1 || true' EXIT
+          docker volume create vectorforge-legacy
+          cleanup() {
+            docker rm -f vectorforge-pr >/dev/null 2>&1 || true
+            docker volume rm vectorforge-legacy >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          # Simulate a named volume created by the previous root-running image.
+          docker run --rm --user 0:0 --entrypoint /bin/sh \
+            -v vectorforge-legacy:/app/data vectorforge-rag:pr \
+            -c 'touch /app/data/legacy-record && chmod 0644 /app/data/legacy-record && chmod 0755 /app/data'
+          docker run -d --name vectorforge-pr \
+            -v vectorforge-legacy:/app/data \
+            -p 127.0.0.1:8080:8080 vectorforge-rag:pr
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8080/status >/tmp/vectorforge-status.json; then
               break
@@ -32,4 +44,6 @@ jobs:
           done
           grep -q '"docCount":' /tmp/vectorforge-status.json
           docker exec vectorforge-pr sh -c "grep '^Uid:' /proc/1/status" | grep -q '10001'
-          docker exec vectorforge-pr setpriv --reuid=10001 --regid=10001 --clear-groups test -w /app/data
+          docker exec vectorforge-pr test -f /app/data/legacy-record
+          docker exec vectorforge-pr setpriv --reuid=10001 --regid=10001 --clear-groups sh -c 'test -w /app/data && touch /app/data/permission-probe'
+          docker exec vectorforge-pr test -f /app/data/permission-probe
