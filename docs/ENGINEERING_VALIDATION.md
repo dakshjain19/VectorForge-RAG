@@ -33,16 +33,22 @@ The C++ HNSW builder now applies the standard diversity heuristic when selecting
 | 1,000 | 1,915.63 | 50 | 100% | 466.59 | 124.82 | 121.62 | 170.31 |
 | 1,000 | 1,915.63 | 100 | 100% | 466.59 | 283.05 | 284.47 | 334.93 |
 | 1,000 | 1,915.63 | 200 | 100% | 466.59 | 445.60 | 436.94 | 498.49 |
+| 1,000 | 1,915.63 | 400 | 100% | 466.59 | 574.29 | 574.66 | 595.41 |
+| 1,000 | 1,915.63 | 800 | 100% | 466.59 | 691.83 | 690.13 | 708.72 |
 | 5,000 | 10,715.66 | 50 | 100% | 2,383.30 | 199.42 | 179.14 | 333.48 |
 | 5,000 | 10,715.66 | 100 | 100% | 2,383.30 | 243.56 | 230.69 | 341.61 |
 | 5,000 | 10,715.66 | 200 | 100% | 2,383.30 | 368.54 | 357.82 | 508.02 |
+| 5,000 | 10,715.66 | 400 | 100% | 2,383.30 | 784.61 | 785.19 | 924.02 |
+| 5,000 | 10,715.66 | 800 | 100% | 2,383.30 | 1,522.25 | 1,533.13 | 1,691.67 |
 | 10,000 | 20,866.18 | 50 | 97% | 4,691.32 | 241.91 | 226.61 | 365.89 |
 | 10,000 | 20,866.18 | 100 | 100% | 4,691.32 | 344.86 | 336.51 | 448.64 |
 | 10,000 | 20,866.18 | 200 | 100% | 4,691.32 | 466.76 | 452.95 | 575.74 |
+| 10,000 | 20,866.18 | 400 | 100% | 4,691.32 | 721.37 | 704.23 | 913.16 |
+| 10,000 | 20,866.18 | 800 | 100% | 4,691.32 | 1,663.01 | 1,651.91 | 2,005.38 |
 
 At 10K, efSearch=100 gives 100% Recall@10 at 344.86 µs mean versus 4,691.32 µs brute force (about 13.6× faster in this runner/workload). efSearch=50 is faster but measured 97% recall; efSearch=200 also reaches 100% recall but is slower. The diversity heuristic improves 10K recall from 36.2% to 100% at efSearch 100, while increasing HNSW build time from roughly 10.4 s to 20.9 s. This is a measured trade-off, not a production guarantee.
 
-The benchmark measures raw ANN search, not the full DocumentDB hybrid reranking endpoint. The source corpus remains deterministic templated technical text (20 topics with repeated variants), not a production customer corpus. Results should be complemented with independent datasets, repeated runs, and a sweep of M/efConstruction before making general retrieval claims. KD-Tree is not timed in the current sweep because cosine distance has no valid axis-aligned pruning lower bound; its earlier full-traversal comparison was not optimized KD-Tree performance.
+The HNSW random-level generator uses a fixed seed of 42. Each configuration is measured once over 100 queries; p50/p95 describe the query sample, not run-to-run variance. The benchmark measures raw ANN search, not the full DocumentDB hybrid reranking endpoint. The source corpus remains deterministic templated technical text (20 topics with repeated variants), not a production customer corpus. Results should be complemented with independent datasets, repeated runs, and a sweep of M/efConstruction before making general retrieval claims. KD-Tree is not timed in the current sweep because cosine distance has no valid axis-aligned pruning lower bound; its earlier full-traversal comparison was not optimized KD-Tree performance.
 
 ## RAG evaluation evidence
 
@@ -59,7 +65,7 @@ The full 52-query run inserted 26 curated reference documents. Every query has e
 
 With one relevant title per query, perfect precision at K=3 is 1/3, assuming three returned results. The reported context precision is consistent with this label design. The evaluator's PASS/MISS label measures whether the labelled title appears in the top-K results; it does not judge answer truth, citation correctness, abstention quality, or semantic completeness. Keyword coverage is a lexical diagnostic only and must not be described as factual accuracy.
 
-The latest neighbor-diversity PR run repeated retrieval over all 52 questions and generated 10 answers: Hit Rate@3 100%, MRR@3 95.83%, Context Precision@3 33.33%, answer keyword coverage 70.00%, and mean generation time 11.70 s. The 10-answer sample is smaller than the earlier 52-answer run, so keyword coverage and latency should not be compared as a controlled before/after improvement. The CI now uses `pipefail` so evaluator failures cannot be hidden by `tee`.
+The latest Inspector-enabled PR run repeated retrieval over all 52 questions and generated 10 answers: Hit Rate@3 100%, MRR@3 95.83%, Context Precision@3 33.33%, answer keyword coverage 73.33%, and mean generation time 18.34 s. The 10-answer sample is smaller than the earlier 52-answer run, so keyword coverage and latency should not be compared as a controlled before/after improvement. The CI now uses `pipefail` so evaluator failures cannot be hidden by `tee`.
 
 ## Retrieval change in PR #1
 
