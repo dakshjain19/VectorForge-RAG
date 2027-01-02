@@ -26,7 +26,7 @@ The first efSearch sweep showed that increasing search effort alone did not fix 
 
 ### After neighbor-diversity selection
 
-The C++ HNSW builder now applies the standard diversity heuristic when selecting new and reciprocal neighbors, filling unused degree slots with the nearest remaining candidates. The same deterministic 768D corpus, 100 queries, M=16 and efConstruction=200 were used:
+The C++ HNSW builder now applies the standard diversity heuristic when selecting new and reciprocal neighbors, filling unused degree slots with the nearest remaining candidates. The benchmark sweeps M={8,16,24}, efConstruction={100,200,400}, and efSearch={50,100,200,400,800}. The table below is the M=16, efConstruction=200 slice from the earlier completed artifact:
 
 | N | HNSW build (ms) | efSearch | Recall@10 | Brute force mean (µs) | HNSW mean (µs) | HNSW p50 (µs) | HNSW p95 (µs) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
