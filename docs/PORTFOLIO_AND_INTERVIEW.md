@@ -16,9 +16,9 @@ VectorForge-RAG is an educational C++ vector database and local retrieval-augmen
 
 ## Honest measured evidence
 
-The supplied January 2, 2027 ANN CI artifact reports 768-dimensional Ollama embeddings and 100 queries per dataset. At 10,000 records, HNSW mean latency was 202.07 microseconds versus 8,202.18 microseconds for brute force, with Recall@10 of 36.20%. Recall falls from 83.50% at 1,000 records to 36.20% at 10,000; the speed/recall trade-off is the main current engineering challenge.
+The January 2, 2027 768D ANN CI benchmark uses 100 queries and deterministic templated technical text. The first graph configuration reached only 36.2% Recall@10 at 10K even when efSearch increased to 800. Adding HNSW neighbor-diversity selection raised measured Recall@10 to 100% at 10K with efSearch=100; mean query latency was 344.86 microseconds versus 4,691.32 microseconds for exact brute force (about 13.6× faster in that runner). The trade-off is a higher build time: 20.87 seconds at 10K. These are measurements of a generated corpus, not production throughput guarantees.
 
-The full 52-query RAG evaluation reports Hit Rate@3 100%, MRR@3 95.83%, Context Precision@3 33.33%, answer keyword coverage 60.26%, and mean generation latency 14.46 seconds. Each query has one labelled relevant title, so the one-positive Precision@3 ceiling is one third. Keyword coverage is not factual accuracy, and the dataset is curated rather than an independent benchmark.
+The latest full 52-query retrieval run reports Hit Rate@3 100%, MRR@3 95.83%, and Context Precision@3 33.33%. The latest 10-answer CI sample reports 76.67% answer keyword coverage and 13.41 seconds mean generation time. Each retrieval query has one labelled relevant title, so the one-positive Precision@3 ceiling is one third. Keyword coverage is not factual accuracy, and the dataset is curated rather than an independent benchmark.
 
 The ANN text generator is deterministic and template-based (20 technical topics with repeated variants). It uses real model embeddings but should not be presented as a production corpus.
 
@@ -27,6 +27,7 @@ The ANN text generator is deterministic and template-based (20 technical topics 
 ### HNSW
 - Explain hierarchical layers, random level assignment, greedy descent, layer search and neighbor selection.
 - Explain the roles of M, efConstruction and efSearch.
+- Explain the neighbor-diversity heuristic and why reciprocal neighbor pruning must preserve graph connectivity.
 - Discuss approximate recall versus latency and memory.
 - Explain why the measured Recall@10 declines as N grows and how you would sweep efSearch and M.
 
