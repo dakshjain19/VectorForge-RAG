@@ -209,6 +209,10 @@ class KDTree {
 
 public:
     explicit KDTree(int d) : dims(d) {}
+    KDTree(const KDTree&) = delete;
+    KDTree& operator=(const KDTree&) = delete;
+    KDTree(KDTree&&) = delete;
+    KDTree& operator=(KDTree&&) = delete;
     ~KDTree() { destroy(root); }
 
     void insert(const VectorItem& v) { root = ins(root, v, 0); }
@@ -249,8 +253,12 @@ class HNSW {
     std::mt19937 rng;
 
     int randLevel() {
+        // uniform_real_distribution may return exactly zero; log(0) is
+        // infinite and converting it to int is undefined. Keep the sample
+        // strictly positive while preserving the intended exponential law.
         std::uniform_real_distribution<float> u(0.0f, 1.0f);
-        return (int)std::floor(-std::log(u(rng)) * mL);
+        const float sample = std::max(u(rng), std::numeric_limits<float>::min());
+        return static_cast<int>(std::floor(-std::log(sample) * mL));
     }
 
     std::vector<std::pair<float,int>> searchLayer(
