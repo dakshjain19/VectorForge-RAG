@@ -1,0 +1,52 @@
+name: PR RAG validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "main.cpp"
+      - "evaluation/**"
+      - "docker-compose.yml"
+      - "Dockerfile"
+      - "ollama-entrypoint.sh"
+      - ".github/workflows/pr-rag-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  full-rag-evaluation:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start isolated writable integration stack (VectorForge + Ollama)
+        run: docker compose up -d --build
+      - name: Wait for application and Ollama models
+        run: |
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8080/status > /tmp/status.json; then
+              if grep -q '"ollamaAvailable":true' /tmp/status.json; then
+                cat /tmp/status.json
+                exit 0
+              fi
+            fi
+            sleep 10
+          done
+          docker compose logs
+          exit 1
+      - name: Run retrieval and answer evaluation for all 52 questions
+        run: python3 evaluation/rag_eval.py --base-url http://127.0.0.1:8080 --all-generation --verify-empty-abstention | tee rag-eval-report.txt
+      - name: Upload full RAG evaluation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vectorforge-full-rag-evaluation
+          path: rag-eval-report.txt
+          if-no-files-found: ignore
+      - name: Capture service logs
+        if: always()
+        run: docker compose logs
+      - name: Stop services
+        if: always()
+        run: docker compose down -v
