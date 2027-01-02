@@ -45,6 +45,8 @@ def main():
                         help="number of evenly spaced queries used for LLM answer diagnostics")
     parser.add_argument("--all-generation", action="store_true",
                         help="generate answers for every query (slower)")
+    parser.add_argument("--verify-empty-abstention", action="store_true",
+                        help="verify an empty fresh index returns the exact abstention before inserting evaluation documents")
     args = parser.parse_args()
     if args.generation_sample < 1:
         parser.error("--generation-sample must be at least 1")
@@ -62,6 +64,19 @@ def main():
     status = request_json(args.base_url, "/status")
     if not status.get("ollamaAvailable"):
         raise RuntimeError("Ollama is not available according to /status")
+
+    if args.verify_empty_abstention:
+        empty_result = request_json(
+            args.base_url, "/doc/ask", "POST",
+            {"question": "What is the confidential deployment password?", "k": args.k},
+            timeout=300,
+        )
+        expected_abstention = "I could not find that information in the indexed documents."
+        if empty_result.get("contexts") != [] or empty_result.get("answer") != expected_abstention:
+            raise RuntimeError(
+                "Empty-index abstention check failed: expected no contexts and the exact abstention"
+            )
+        print("PASS | empty-index abstention | no contexts and no generation required")
 
     try:
         for doc in golden["documents"]:
