@@ -191,6 +191,7 @@ button {
   <span class="badge">KD-TREE</span>
   <span class="badge">BRUTE FORCE</span>
   <span class="badge" id="ollamaBadge">OLLAMA…</span>
+  <span class="badge" id="readOnlyBadge" style="display:none">READ-ONLY DEMO</span>
   <span id="statsLabel">loading…</span>
 </header>
 
@@ -236,7 +237,7 @@ button {
         <div class="leg-row"><div class="dot" style="background:var(--green);box-shadow:0 0 5px var(--green)"></div>Documents (RAG)</div>
       </div>
     </div>
-    <div>
+    <div id="demoInsertSection">
       <div class="sec">Insert Demo Vector</div>
       <div style="display:flex;flex-direction:column;gap:6px">
         <input type="text" id="addMeta" placeholder="Description…" />
@@ -301,7 +302,7 @@ button {
         <div class="sec">Ollama Status</div>
         <div class="ollama-status" id="ollamaStatus">Checking…</div>
       </div>
-      <div>
+      <div id="docInsertSection">
         <div class="sec">Insert Document</div>
         <div style="display:flex;flex-direction:column;gap:8px">
           <input type="text" id="docTitle" placeholder="Document title / topic…" />
@@ -368,6 +369,7 @@ const DIM_COL = ['#00d9ff','#00d9ff','#00d9ff','#00d9ff','#b388ff','#b388ff','#b
 // ════════════════════════════════════════════════════════════
 let allItems = [], pcaPoints = [], hitIds = new Set(), queryPt = null;
 let hoverItem = null, pulse = 0, selAlgo = 'hnsw', searchResults = [];
+let readOnlyMode = true;
 
 // ════════════════════════════════════════════════════════════
 //  TABS
@@ -594,7 +596,7 @@ function renderResults(results) {
       <div class="rfoot">
         <span class="rcat" style="background:${col}18;color:${col};border:1px solid ${col}44">${escapeHTML(String(r.category || "").toUpperCase())}</span>
         <span class="rdist">dist: ${r.distance.toFixed(5)}</span>
-        <button class="del" onclick="deleteItem(${r.id})">✕</button>
+        ${readOnlyMode ? '' : '<button class="del" onclick="deleteItem('+r.id+')">✕</button>'}
       </div>
     </div>`;
   }).join('');
@@ -647,6 +649,7 @@ async function loadHNSW() {
 }
 
 async function addVector() {
+  if (readOnlyMode) return;
   const meta=document.getElementById('addMeta').value.trim(),cat=document.getElementById('addCat').value;
   if(!meta)return;
   const emb=textToEmbedding(meta+' '+cat);
@@ -658,6 +661,7 @@ async function addVector() {
 }
 
 async function deleteItem(id) {
+  if (readOnlyMode) return;
   try {
     await fetch(`${API}/delete/${id}`,{method:'DELETE'});
     searchResults=searchResults.filter(r=>r.id!==id);hitIds.delete(id);
@@ -668,9 +672,21 @@ async function deleteItem(id) {
 // ════════════════════════════════════════════════════════════
 //  DOCUMENT MANAGEMENT
 // ════════════════════════════════════════════════════════════
+function applyReadOnlyMode() {
+  const badge=document.getElementById('readOnlyBadge');
+  if (badge) badge.style.display=readOnlyMode ? 'inline-flex' : 'none';
+  const demoInsert=document.getElementById('demoInsertSection');
+  const docInsert=document.getElementById('docInsertSection');
+  if (demoInsert) demoInsert.style.display=readOnlyMode ? 'none' : '';
+  if (docInsert) docInsert.style.display=readOnlyMode ? 'none' : '';
+  renderResults(searchResults);
+}
+
 async function checkOllamaStatus() {
   try {
     const r=await fetch(API+'/status'), d=await r.json();
+    readOnlyMode=!!d.readOnly;
+    applyReadOnlyMode();
     const badge=document.getElementById('ollamaBadge');
     const box=document.getElementById('ollamaStatus');
     if (d.ollamaAvailable) {
@@ -694,6 +710,7 @@ async function checkOllamaStatus() {
 }
 
 async function insertDocument() {
+  if (readOnlyMode) return;
   const title=document.getElementById('docTitle').value.trim();
   const text=document.getElementById('docText').value.trim();
   const btn=document.getElementById('insertDocBtn');
@@ -745,13 +762,14 @@ async function loadDocList() {
         <div class="dcard-preview">${escapeHTML(d.preview)}</div>
         <div class="dcard-foot">
           <span class="dcard-words">${d.words} words</span>
-          <button class="del" onclick="deleteDoc(${d.id})">✕</button>
+          ${readOnlyMode ? '' : '<button class="del" onclick="deleteDoc('+d.id+')">✕</button>'}
         </div>
       </div>`).join('');
   } catch(_) {}
 }
 
 async function deleteDoc(id) {
+  if (readOnlyMode) return;
   try {
     await fetch(`${API}/doc/delete/${id}`,{method:'DELETE'});
     loadDocList(); checkOllamaStatus();
@@ -883,6 +901,7 @@ function toggleCtx(i) {
 // ════════════════════════════════════════════════════════════
 resize(); drawFrame();
 loadItems().then(loadHNSW);
+applyReadOnlyMode();
 checkOllamaStatus();
 </script>
 </body>
