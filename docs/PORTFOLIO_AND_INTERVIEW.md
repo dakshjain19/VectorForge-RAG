@@ -8,7 +8,7 @@ VectorForge-RAG is an educational C++ vector database and local retrieval-augmen
 
 1. **Ingestion:** document text is split into overlapping chunks; Ollama produces embedding vectors.
 2. **Indexing:** the document database stores chunks and indexes embeddings using HNSW. Small collections can use exact brute-force candidate generation.
-3. **Retrieval:** dense candidates are reranked using a weighted semantic and lexical signal. Title matches receive additional weight.
+3. **Retrieval:** dense candidates are reranked using a weighted semantic and lexical signal. Title matches receive additional weight. A read-only Inspector endpoint and UI expose the individual scores and ranked evidence.
 4. **Generation:** the retrieved passages are placed into a constrained prompt; the model is instructed to abstain if evidence is missing and cite passage numbers.
 5. **Serving:** a C++ HTTP server exposes vector and document routes; the browser UI calls those endpoints.
 6. **Persistence:** versioned binary snapshots use bounded reads and temporary-file replacement with a backup.
@@ -63,9 +63,10 @@ I would first address retrieval recall at scale. I would add an efSearch sweep a
 
 1. Open the live read-only demo and explain the architecture before clicking anything.
 2. Search the preloaded 16D vectors using brute force and HNSW; compare the algorithms.
-3. Show the document/RAG workflow using a local writable Docker Compose instance, not the public read-only service.
-4. Insert a short document, ask a question answered by that document, and inspect the returned source passages.
-5. Ask a question absent from the indexed content and demonstrate the intended abstention behavior.
-6. Close with the real CI benchmark table and explain the recall limitation honestly.
+3. On the public read-only app, use the Inspector tab to show semantic, lexical and hybrid ranking scores without changing stored data.
+4. Show the document/RAG workflow using a local writable Docker Compose instance.
+5. Insert a short document, inspect its retrieved passage, and ask a question answered by that document.
+6. Ask a question absent from the indexed content and demonstrate the intended abstention behavior.
+7. Close with the real CI benchmark table and explain the recall/build-time trade-off honestly.
 
 Do not claim that public-demo writes work, that the benchmark is production-representative, or that keyword coverage proves factual grounding.
