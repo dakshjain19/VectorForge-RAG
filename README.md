@@ -444,6 +444,8 @@ The `httplib.h` dependency also retains its own third-party MIT license and copy
 
 The repository includes reproducible evaluation tools rather than relying only on a successful compile.
 
+For a transparent record of measured CI results and their limitations, see [Engineering Validation](docs/ENGINEERING_VALIDATION.md). For an architecture walkthrough, interview preparation and a short demo plan, see [Portfolio and Interview Brief](docs/PORTFOLIO_AND_INTERVIEW.md).
+
 ### RAG quality evaluation
 
 The curated regression corpus in `evaluation/rag_eval.json` contains **26 reference documents and 52 questions** (two distinct phrasings per document), covering indexing, vector metrics, persistence, document ingestion, RAG retrieval, evaluation, APIs, deployment, and security. The evaluator measures Hit Rate@K, MRR@K, and Context Precision@K across **all 52 questions**. To control local LLM runtime, answer generation is run on 10 evenly spaced questions by default; use `--all-generation` to run all 52 or `--skip-generation` to measure retrieval only.
