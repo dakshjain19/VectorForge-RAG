@@ -3,6 +3,10 @@
 Daksh Jain ([@dakshjain19](https://github.com/dakshjain19)).
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Build and API smoke tests](https://github.com/dakshjain19/VectorForge-RAG/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/dakshjain19/VectorForge-RAG/actions/workflows/build.yml)
+[![Integration evaluation](https://github.com/dakshjain19/VectorForge-RAG/actions/workflows/integration-evaluation.yml/badge.svg?branch=main)](https://github.com/dakshjain19/VectorForge-RAG/actions/workflows/integration-evaluation.yml)
+
+**[Open the live read-only demo](https://vectorforge-rag.onrender.com)**
 
 A local-first **Vector Database** built from scratch in C++ with a web UI.  
 Implements **HNSW**, **KD-Tree**, and **Brute Force** search algorithms side-by-side, plus a **RAG pipeline** powered by a local LLM via Ollama.
