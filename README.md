@@ -22,7 +22,7 @@ Implements **HNSW**, **KD-Tree**, and **Brute Force** search algorithms side-by-
 | **16D Demo Vectors** | 20 pre-loaded semantic vectors across 4 categories (CS, Math, Food, Sports) |
 | **2D PCA Scatter Plot** | Live visualization of semantic space — watch clusters form |
 | **Real Document Embedding** | Paste any text → Ollama embeds it with `nomic-embed-text` (768D) |
-| **RAG Pipeline** | Ask questions about your documents → HNSW retrieves context → local LLM answers |
+| **Hybrid RAG Pipeline** | HNSW retrieves candidates → title-weighted lexical reranking → local LLM answers from evidence |
 | **Full REST API** | CRUD endpoints: insert, delete, search, benchmark, hnsw-info |
 
 ---
@@ -39,7 +39,7 @@ Ollama (nomic-embed-text)          ← converts text to a 768-dimensional vector
 HNSW Index (C++)                   ← indexes the vector in a multilayer graph
     │
     ▼
-Semantic Search                    ← finds nearest neighbors in vector space
+Hybrid Retrieval                  ← HNSW candidates reranked by title/body lexical coverage
     │
     ▼
 Ollama (llama3.2)                  ← reads retrieved chunks, generates an answer
@@ -62,7 +62,7 @@ Docker is the easiest way to run this project — no need to install g++, MSYS2,
 
 ### Files used by Docker
 
-The Docker setup uses the root-level `Dockerfile`, `docker-compose.yml`, `main.cpp`, `httplib.h`, `index.html`, and `ollama-entrypoint.sh`. The complete repository layout, including evaluation, benchmark, test, and CI folders, is documented in the [Project Structure](#project-structure) section below.
+The Docker setup uses the root-level `Dockerfile`, `docker-compose.yml`, `docker-entrypoint.sh`, `main.cpp`, `httplib.h`, `index.html`, and `ollama-entrypoint.sh`. The complete repository layout, including evaluation, benchmark, test, and CI folders, is documented in the [Project Structure](#project-structure) section below.
 
 ### Dockerfile
 
@@ -78,10 +78,23 @@ FROM ubuntu:22.04 AS runner
 WORKDIR /app
 COPY --from=builder /app/db .
 COPY --from=builder /app/index.html .
-RUN mkdir -p /app/data
-ENV SERVER_HOST=0.0.0.0
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN mkdir -p /app/data && chmod 0755 /usr/local/bin/docker-entrypoint.sh
+ENV SERVER_HOST=0.0.0.0 PUBLIC_DEMO=true
 EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["./db"]
+```
+
+### docker-entrypoint.sh
+
+The production container starts with a small root-owned entrypoint that fixes the mounted data-directory owner for compatibility with existing volumes, then uses `setpriv` to launch the server as UID/GID 10001. The application process itself does not run as root.
+
+```sh
+#!/bin/sh
+set -eu
+chown 10001:10001 /app/data
+exec setpriv --reuid=10001 --regid=10001 --clear-groups "$@"
 ```
 
 ### docker-compose.yml
@@ -367,7 +380,10 @@ VectorForge-RAG/
 ├── .github/
 │   └── workflows/
 │       ├── build.yml
-│       └── integration-evaluation.yml
+│       ├── docker-runtime-validation.yml
+│       ├── integration-evaluation.yml
+│       ├── pr-ann-benchmark.yml
+│       └── pr-rag-validation.yml
 ├── benchmarks/
 │   ├── ann_benchmark.cpp
 │   └── generate_embedding_vectors.py
@@ -376,17 +392,22 @@ VectorForge-RAG/
 │   ├── rag_eval.json
 │   └── rag_eval.py
 ├── tests/
-│   └── api-smoke.sh
+│   ├── api-smoke.sh
+│   └── frontend-smoke.py
 ├── .dockerignore
 ├── .gitignore
 ├── ATTRIBUTION.md
 ├── Dockerfile
 ├── docker-compose.yml
+├── docker-entrypoint.sh
 ├── httplib.h
 ├── index.html
 ├── LICENSE
 ├── main.cpp
 ├── ollama-entrypoint.sh
+├── docs/
+│   ├── ENGINEERING_VALIDATION.md
+│   └── PORTFOLIO_AND_INTERVIEW.md
 └── README.md
 ```
 
@@ -398,8 +419,10 @@ KDTree              O(log N)    Exact, axis-aligned partitioning
 HNSW                O(log N)    Approximate, multilayer small-world graph
 
 VectorDB            Unified interface over all 3 (16D demo vectors)
-DocumentDB          HNSW-only index for real Ollama embeddings (768D)
+DocumentDB          HNSW candidate index + lexical reranking for real Ollama embeddings (768D)
 OllamaClient        HTTP client → /api/embeddings + /api/generate
+
+The production Docker image runs the server as UID 10001. Its entrypoint repairs the data-directory ownership for older root-owned volumes before dropping privileges. The public image defaults to `PUBLIC_DEMO=true`; local Docker Compose explicitly uses a writable localhost-only stack for development and CI.
 ```
 
 ---
