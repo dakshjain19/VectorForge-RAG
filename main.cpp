@@ -1062,6 +1062,9 @@ OllamaClient ollama(ollamaHost, 11434);
                             << "  gen model: "   << ollama.genModel << std::endl;
 
     httplib::Server svr;
+    svr.set_read_timeout(30, 0);
+    // LLM generation can be slow on CPU-only hosts.
+    svr.set_write_timeout(180, 0);
 
     const char* publicDemoEnv = std::getenv("PUBLIC_DEMO");
     const bool publicDemo = publicDemoEnv && std::string(publicDemoEnv) == "true";
@@ -1385,6 +1388,20 @@ OllamaClient ollama(ollamaHost, 11434);
         }
         ss << "],\"docCount\":" << docDB.size() << '}';
         res.set_content(ss.str(), "application/json");
+    });
+
+    // Liveness probe: this process is running even if Ollama is temporarily down.
+    svr.Get("/healthz", [&](const httplib::Request&, httplib::Response& res) {
+        cors(res);
+        res.set_content("{\"status\":\"ok\"}", "application/json");
+    });
+
+    // Readiness probe: require the Ollama service before accepting RAG traffic.
+    svr.Get("/readyz", [&](const httplib::Request&, httplib::Response& res) {
+        cors(res);
+        const bool up = ollama.isAvailable();
+        if (!up) res.status = 503;
+        res.set_content("{\"ready\":" + std::string(up ? "true" : "false") + "}", "application/json");
     });
 
     // GET /status
