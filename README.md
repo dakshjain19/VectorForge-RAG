@@ -354,6 +354,7 @@ What happens behind the scenes:
 | `POST` | `/doc/insert` | `{"title":"...","text":"..."}` | Embed and store document |
 | `GET` | `/doc/list` | — | List all stored documents |
 | `DELETE` | `/doc/delete/:id` | — | Delete document chunk |
+| `POST` | `/doc/search` | `{"question":"...","k":3}` | Retrieve top passages without generation |
 | `POST` | `/doc/ask` | `{"question":"...","k":3}` | RAG: retrieve + generate |
 | `GET` | `/status` | — | Ollama status and model info |
 | `GET` | `/healthz` | — | Liveness probe (process is running) |
@@ -395,11 +396,12 @@ VectorForge-RAG/
 
 ```
 BruteForce          O(N·d)      Exact, baseline
-KDTree              O(log N)    Exact, axis-aligned partitioning
-HNSW                O(log N)    Approximate, multilayer small-world graph
+KDTree              average O(log N), worst O(N)  Exact, axis-aligned partitioning
+HNSW                sublinear*  Approximate, multilayer small-world graph
+*Typical behavior, not a worst-case complexity guarantee; measure recall and latency on the target workload.
 
 VectorDB            Unified interface over all 3 (16D demo vectors)
-DocumentDB          HNSW-only index for real Ollama embeddings (768D)
+DocumentDB          exact brute-force candidates for small sets; HNSW + lexical reranking at scale
 OllamaClient        HTTP client → /api/embeddings + /api/generate
 ```
 
@@ -425,7 +427,7 @@ Binary space partitioning. Each node splits space along one dimension (cycling t
 
 ### Why HNSW Wins at High Dimensions
 
-KD-Tree pruning relies on axis-aligned distance bounds. In high dimensions, almost all the space is near the boundary of the hypersphere — no subtrees get pruned. HNSW's graph-based approach doesn't have this problem.
+KD-Tree pruning relies on axis-aligned distance bounds. In high dimensions, almost all the space is near the boundary of the hypersphere — no subtrees get pruned. HNSW's graph-based approach doesn't rely on axis-aligned pruning, but recall and latency still depend on graph parameters and the data distribution.
 
 ---
 
