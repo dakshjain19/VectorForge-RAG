@@ -74,7 +74,7 @@ Limitations to investigate:
 
 ## Security and deployment notes
 
-The application server blocks POST, PUT, PATCH, and DELETE when `PUBLIC_DEMO=true`. The public Docker image sets this environment variable by default. Docker Compose explicitly disables it for a localhost-bound integration environment, so CI can insert and clean up test documents. Keep that Compose port binding restricted to loopback. Do not expose the writable integration service publicly.
+The application server blocks all mutating methods and non-query POST routes when `PUBLIC_DEMO=true`. The read-only POST routes `/doc/search`, `/doc/ask`, and `/doc/inspect` remain available so public visitors can retrieve and inspect indexed evidence without changing stored data. The public Docker image sets this environment variable by default. Docker Compose explicitly disables it for a localhost-bound integration environment, so CI can insert and clean up test documents. Keep that Compose port binding restricted to loopback. Do not expose the writable integration service publicly.
 
 The app does not become production-secure solely by setting read-only mode. Review upload size, request limits, CORS allowlists, timeouts, persistent storage, concurrency and service isolation before public write access.
 
@@ -83,6 +83,7 @@ The current hardening branch also adds:
 - Correct JSON string escaping and Unicode escape decoding; the API smoke test round-trips quotes, backslashes, control characters and emoji.
 - A `GET /metrics` Prometheus exposition endpoint with gauges for demo vectors, document chunks, embedding dimensions, Ollama availability and read-only mode.
 - A UI read-only badge and hidden mutation controls driven by the server's `readOnly` field. The server-side 403 guard remains the security boundary.
+- A read-only Retrieval Inspector tab and `/doc/inspect` endpoint showing semantic similarity, lexical coverage, hybrid score and ranked passage text; the API response contract for existing search/ask endpoints remains unchanged.
 - Container startup ownership repair for existing root-owned data volumes, followed by dropping the server process to UID/GID 10001.
 - Primary/backup snapshot fallback for both vector and document stores, with parsing completed in temporary collections before publishing records.
 
