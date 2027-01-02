@@ -574,5 +574,27 @@
         "rate limiting"
       ]
     }
+  ],
+  "abstention_queries": [
+    {
+      "question": "What is the monthly subscription price for VectorForge's enterprise plan?",
+      "expected_abstention": true
+    },
+    {
+      "question": "Which cloud region hosts the production database and what availability SLA is contractually guaranteed?",
+      "expected_abstention": true
+    },
+    {
+      "question": "Which encryption algorithm and key length are used to encrypt persisted document snapshots?",
+      "expected_abstention": true
+    },
+    {
+      "question": "What is the exact CPU and memory limit configured for the public Render instance?",
+      "expected_abstention": true
+    },
+    {
+      "question": "What is the production incident response escalation phone number?",
+      "expected_abstention": true
+    }
   ]
 }
