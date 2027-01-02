@@ -24,6 +24,9 @@ wait_for_server() {
 }
 wait_for_server
 grep -q '"demoDims":16' /tmp/vectorforge-status.json
+curl -fsS http://127.0.0.1:8080/healthz | grep -q '"status":"ok"'
+CODE="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/readyz)"
+test "$CODE" = "503"
 
 Q='0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1'
 curl -fsS "http://127.0.0.1:8080/search?v=$Q&k=5&metric=euclidean&algo=bruteforce" | grep -q '"results":'
