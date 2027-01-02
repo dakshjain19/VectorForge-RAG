@@ -451,32 +451,39 @@ class VectorDB {
     }
 
     void loadFromDisk() {
-        std::string source = dataFile;
-        std::error_code fileError;
-        if (!std::filesystem::exists(source, fileError) &&
-            std::filesystem::exists(dataFile + ".bak", fileError))
-            source = dataFile + ".bak";
-        std::ifstream in(source, std::ios::binary);
-        if (!in) return;
-        uint32_t magic = 0; uint64_t count = 0;
-        if (!persistence::readPod(in, magic) || magic != persistence::VECTOR_MAGIC ||
-            !persistence::readPod(in, count) || count > 1000000) return;
-        std::vector<VectorItem> loaded;
-        for (uint64_t i = 0; i < count; ++i) {
-            int32_t id = 0; VectorItem v{};
-            if (!persistence::readPod(in, id) ||
-                !persistence::readString(in, v.metadata) ||
-                !persistence::readString(in, v.category) ||
-                !persistence::readVector(in, v.emb) ||
-                static_cast<int>(v.emb.size()) != dims) return;
-            v.id = id;
-            loaded.push_back(std::move(v));
+        // Try the primary snapshot first, then its last known-good backup.
+        // Parse into a temporary collection so a corrupt primary cannot leave
+        // partially restored records in the live indexes.
+        const std::vector<std::string> candidates{dataFile, dataFile + ".bak"};
+        for (const auto& source : candidates) {
+            std::ifstream in(source, std::ios::binary);
+            if (!in) continue;
+            uint32_t magic = 0; uint64_t count = 0;
+            if (!persistence::readPod(in, magic) || magic != persistence::VECTOR_MAGIC ||
+                !persistence::readPod(in, count) || count > 1000000) continue;
+            std::vector<VectorItem> loaded;
+            bool valid = true;
+            for (uint64_t i = 0; i < count; ++i) {
+                int32_t id = 0; VectorItem v{};
+                if (!persistence::readPod(in, id) ||
+                    !persistence::readString(in, v.metadata) ||
+                    !persistence::readString(in, v.category) ||
+                    !persistence::readVector(in, v.emb) ||
+                    static_cast<int>(v.emb.size()) != dims) {
+                    valid = false;
+                    break;
+                }
+                v.id = id;
+                loaded.push_back(std::move(v));
+            }
+            if (!valid) continue;
+            for (const auto& v : loaded) {
+                store[v.id] = v; bf.insert(v); kdt.insert(v); hnsw.insert(v, cosine);
+                nextId = std::max(nextId, v.id + 1);
+            }
+            loadedFromDisk = true;
+            return;
         }
-        for (const auto& v : loaded) {
-            store[v.id] = v; bf.insert(v); kdt.insert(v); hnsw.insert(v, cosine);
-            nextId = std::max(nextId, v.id + 1);
-        }
-        loadedFromDisk = true;
     }
     BruteForce bf;
     KDTree     kdt;
@@ -831,31 +838,46 @@ class DocumentDB {
     }
 
     void loadFromDisk() {
-        std::ifstream in(dataFile, std::ios::binary);
-        if (!in) return;
-        uint32_t magic = 0; uint64_t count = 0;
-        if (!persistence::readPod(in, magic) || magic != persistence::DOC_MAGIC ||
-            !persistence::readPod(in, count) || count > 1000000) return;
-        std::vector<DocItem> loaded;
-        int loadedDims = 0;
-        for (uint64_t i = 0; i < count; ++i) {
-            int32_t id = 0; DocItem doc{};
-            if (!persistence::readPod(in, id) ||
-                !persistence::readString(in, doc.title) ||
-                !persistence::readString(in, doc.text) ||
-                !persistence::readVector(in, doc.emb)) return;
-            if (loadedDims == 0) loadedDims = static_cast<int>(doc.emb.size());
-            if (static_cast<int>(doc.emb.size()) != loadedDims) return;
-            doc.id = id; loaded.push_back(std::move(doc));
+        // As with the demo-vector store, only publish a snapshot after every
+        // record has been read and validated; fall back to the last good copy.
+        const std::vector<std::string> candidates{dataFile, dataFile + ".bak"};
+        for (const auto& source : candidates) {
+            std::ifstream in(source, std::ios::binary);
+            if (!in) continue;
+            uint32_t magic = 0; uint64_t count = 0;
+            if (!persistence::readPod(in, magic) || magic != persistence::DOC_MAGIC ||
+                !persistence::readPod(in, count) || count > 1000000) continue;
+            std::vector<DocItem> loaded;
+            int loadedDims = 0;
+            bool valid = true;
+            for (uint64_t i = 0; i < count; ++i) {
+                int32_t id = 0; DocItem doc{};
+                if (!persistence::readPod(in, id) ||
+                    !persistence::readString(in, doc.title) ||
+                    !persistence::readString(in, doc.text) ||
+                    !persistence::readVector(in, doc.emb)) {
+                    valid = false;
+                    break;
+                }
+                if (loadedDims == 0) loadedDims = static_cast<int>(doc.emb.size());
+                if (static_cast<int>(doc.emb.size()) != loadedDims) {
+                    valid = false;
+                    break;
+                }
+                doc.id = id;
+                loaded.push_back(std::move(doc));
+            }
+            if (!valid) continue;
+            dims = loadedDims;
+            for (const auto& doc : loaded) {
+                store[doc.id] = doc;
+                VectorItem vi{doc.id, doc.title, "doc", doc.emb};
+                hnsw.insert(vi, cosine); bf.insert(vi);
+                nextId = std::max(nextId, doc.id + 1);
+            }
+            loadedFromDisk = true;
+            return;
         }
-        dims = loadedDims;
-        for (const auto& doc : loaded) {
-            store[doc.id] = doc;
-            VectorItem vi{doc.id, doc.title, "doc", doc.emb};
-            hnsw.insert(vi, cosine); bf.insert(vi);
-            nextId = std::max(nextId, doc.id + 1);
-        }
-        loadedFromDisk = true;
     }
     HNSW       hnsw;
     BruteForce bf;       // brute force fallback for small sets
