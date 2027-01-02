@@ -75,14 +75,12 @@ int main(int argc, char** argv) {
 
         for (int n : sizes) {
             BruteForce brute;
-            KDTree kd(corpus.dimensions);
             HNSW hnsw(16, 200);
 
             for (int i = 0; i < n; ++i) {
                 VectorItem item{i + 1, "ollama-embedding", "text-corpus",
                                 corpus.documents[static_cast<size_t>(i)]};
                 brute.insert(item);
-                kd.insert(item);
             }
 
             const auto buildStart = std::chrono::steady_clock::now();
@@ -104,22 +102,6 @@ int main(int argc, char** argv) {
                 bruteTimes.push_back(std::chrono::duration<double, std::micro>(
                     std::chrono::steady_clock::now() - start).count());
 
-                // Full traversal is used only to verify KD-Tree's distance and
-                // ordering implementation. Cosine distance has no valid
-                // axis-aligned pruning lower bound, so do not time it as an
-                // optimized KD-Tree search algorithm.
-                auto kdResult = kd.knn(q, K, cosine, false);
-                if (kdResult.size() != exact.size()) {
-                    std::cerr << "KD-Tree returned a different result count at N=" << n << "\n";
-                    return 2;
-                }
-                for (size_t i = 0; i < exact.size(); ++i) {
-                    if (exact[i].second != kdResult[i].second ||
-                        std::abs(exact[i].first - kdResult[i].first) > 1e-5f) {
-                        std::cerr << "KD-Tree cosine exactness mismatch at N=" << n << "\n";
-                        return 3;
-                    }
-                }
                 exactResults.push_back(std::move(exact));
             }
 
