@@ -24,6 +24,7 @@ wait_for_server() {
 }
 wait_for_server
 grep -q '"demoDims":16' /tmp/vectorforge-status.json
+grep -q '"readOnly":false' /tmp/vectorforge-status.json
 
 Q='0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1'
 curl -fsS "http://127.0.0.1:8080/search?v=$Q&k=5&metric=euclidean&algo=bruteforce" | grep -q '"results":'
@@ -66,6 +67,7 @@ wait "$PID" 2>/dev/null || true
 PUBLIC_DEMO=true SERVER_HOST=127.0.0.1 OLLAMA_HOST=127.0.0.1 /tmp/vectorforge-db >> /tmp/vectorforge-test.log 2>&1 &
 PID=$!
 wait_for_server
+grep -q '"readOnly":true' /tmp/vectorforge-status.json
 CODE="$(curl -sS -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/insert -H 'Content-Type: application/json' --data '{"metadata":"must-not-write","category":"test","embedding":[0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1]}')"
 test "$CODE" = "403"
 ! curl -fsS http://127.0.0.1:8080/items | grep -q 'must-not-write'
