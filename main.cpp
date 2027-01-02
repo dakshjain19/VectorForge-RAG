@@ -1531,6 +1531,29 @@ OllamaClient ollama(ollamaHost, 11434);
         res.set_content(ss.str(), "application/json");
     });
 
+    // GET /metrics — lightweight Prometheus text exposition for scraping.
+    svr.Get("/metrics", [&](const httplib::Request&, httplib::Response& res) {
+        cors(res);
+        const bool ollamaUp = ollama.isAvailable();
+        std::ostringstream ss;
+        ss << "# HELP vectorforge_demo_vectors Current number of demo vectors.\n"
+           << "# TYPE vectorforge_demo_vectors gauge\n"
+           << "vectorforge_demo_vectors " << db.size() << "\n"
+           << "# HELP vectorforge_document_chunks Current number of indexed document chunks.\n"
+           << "# TYPE vectorforge_document_chunks gauge\n"
+           << "vectorforge_document_chunks " << docDB.size() << "\n"
+           << "# HELP vectorforge_document_embedding_dimensions Document index embedding dimension.\n"
+           << "# TYPE vectorforge_document_embedding_dimensions gauge\n"
+           << "vectorforge_document_embedding_dimensions " << docDB.getDims() << "\n"
+           << "# HELP vectorforge_ollama_available Whether Ollama is reachable.\n"
+           << "# TYPE vectorforge_ollama_available gauge\n"
+           << "vectorforge_ollama_available " << (ollamaUp ? 1 : 0) << "\n"
+           << "# HELP vectorforge_read_only Whether public-demo write protection is enabled.\n"
+           << "# TYPE vectorforge_read_only gauge\n"
+           << "vectorforge_read_only " << (publicDemo ? 1 : 0) << "\n";
+        res.set_content(ss.str(), "text/plain; version=0.0.4; charset=utf-8");
+    });
+
     // Serve index.html
     svr.Get("/", [](const httplib::Request&, httplib::Response& res) {
         std::ifstream f("index.html");
