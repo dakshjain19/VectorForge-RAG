@@ -298,11 +298,42 @@ class HNSW {
         return res;
     }
 
-    std::vector<int> selectNbrs(std::vector<std::pair<float,int>>& cands, int maxM) {
-        std::vector<int> r;
-        for (int i = 0; i < std::min((int)cands.size(), maxM); i++)
-            r.push_back(cands[i].second);
-        return r;
+    // HNSW's diversity heuristic avoids filling a node's neighborhood
+    // with many near-duplicates from the same local direction. Candidates
+    // arrive sorted by distance from the query/node being connected.
+    std::vector<int> selectNbrs(
+        const std::vector<std::pair<float,int>>& cands, int maxM, DistFn dist)
+    {
+        std::vector<int> selected;
+        std::set<int> chosen;
+        selected.reserve(static_cast<size_t>(maxM));
+
+        for (const auto& candidate : cands) {
+            if (!G.count(candidate.second)) continue;
+            bool diverse = true;
+            for (int selectedId : selected) {
+                if (dist(G[candidate.second].item.emb, G[selectedId].item.emb) <
+                    candidate.first) {
+                    diverse = false;
+                    break;
+                }
+            }
+            if (diverse) {
+                selected.push_back(candidate.second);
+                chosen.insert(candidate.second);
+                if (static_cast<int>(selected.size()) == maxM) return selected;
+            }
+        }
+
+        // If the heuristic found too few diverse neighbors, fill the remaining
+        // slots with the closest unselected candidates to preserve degree.
+        for (const auto& candidate : cands) {
+            if (!G.count(candidate.second) || chosen.count(candidate.second)) continue;
+            selected.push_back(candidate.second);
+            chosen.insert(candidate.second);
+            if (static_cast<int>(selected.size()) == maxM) break;
+        }
+        return selected;
     }
 
 public:
@@ -327,7 +358,7 @@ public:
         for (int lc = std::min(topLayer, lvl); lc >= 0; lc--) {
             auto W   = searchLayer(item.emb, ep, ef_build, lc, dist);
             int maxM = (lc == 0) ? M0 : M;
-            auto sel = selectNbrs(W, maxM);
+            auto sel = selectNbrs(W, maxM, dist);
             G[id].nbrs[lc] = sel;
 
             for (int nid : sel) {
@@ -340,9 +371,7 @@ public:
                     for (int c : conn) if (G.count(c))
                         ds.push_back({dist(G[nid].item.emb, G[c].item.emb), c});
                     std::sort(ds.begin(), ds.end());
-                    conn.clear();
-                    for (int i = 0; i < maxM && i < (int)ds.size(); i++)
-                        conn.push_back(ds[i].second);
+                    conn = selectNbrs(ds, maxM, dist);
                 }
             }
             if (!W.empty()) ep = W[0].second;
