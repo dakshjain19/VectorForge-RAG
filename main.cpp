@@ -258,7 +258,7 @@ class HNSW {
         // infinite and converting it to int is undefined. Keep the sample
         // strictly positive while preserving the intended exponential law.
         std::uniform_real_distribution<float> u(0.0f, 1.0f);
-        const float sample = std::max(u(rng), std::numeric_limits<float>::min());
+        const float sample = std::max(u(rng), std::numeric_limits<float>::epsilon());
         return static_cast<int>(std::floor(-std::log(sample) * mL));
     }
 
