@@ -578,8 +578,8 @@ public:
 std::string jS(const std::string& s) {
     std::string o = "\"";
     for (char c : s) {
-        if      (c == '"')  o += "\\\"";
-        else if (c == '\\') o += "\\\\";
+        if      (c == '"')  o += "\"";
+        else if (c == '\\') o += "\\";
         else if (c == '\n') o += "\\n";
         else if (c == '\r') o += "\\r";
         else if (c == '\t') o += "\\t";
@@ -712,8 +712,8 @@ class OllamaClient {
     std::string esc(const std::string& s) {
         std::string o;
         for (char c : s) {
-            if      (c == '"')  o += "\\\"";
-            else if (c == '\\') o += "\\\\";
+            if      (c == '"')  o += "\"";
+            else if (c == '\\') o += "\\";
             else if (c == '\n') o += "\\n";
             else if (c == '\r') o += "\\r";
             else if (c == '\t') o += "\\t";
