@@ -79,6 +79,23 @@ def main():
         print("PASS | empty-index abstention | no contexts and no generation required")
 
     try:
+        # Exercise the diagnostic Inspector contract once per integration run.
+        probe = golden["queries"][0]
+        inspected = request_json(
+            args.base_url, "/doc/inspect", "POST",
+            {"question": probe["question"], "k": args.k},
+        )
+        inspected_contexts = inspected.get("contexts", [])
+        if not inspected_contexts:
+            raise RuntimeError("Retrieval Inspector returned no contexts for the first labelled query")
+        required_scores = ("semanticScore", "lexicalCoverage", "hybridScore", "distance", "text")
+        for hit in inspected_contexts:
+            if any(field not in hit for field in required_scores):
+                raise RuntimeError("Retrieval Inspector response is missing score or passage fields")
+            if not all(0.0 <= float(hit[field]) <= 1.0 for field in
+                       ("semanticScore", "lexicalCoverage", "hybridScore", "distance")):
+                raise RuntimeError("Retrieval Inspector returned an out-of-range score")
+
         for doc in golden["documents"]:
             result = request_json(args.base_url, "/doc/insert", "POST", doc)
             ids = result.get("ids", [])
