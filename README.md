@@ -23,6 +23,7 @@ Implements **HNSW**, **KD-Tree**, and **Brute Force** search algorithms side-by-
 | **2D PCA Scatter Plot** | Live visualization of semantic space — watch clusters form |
 | **Real Document Embedding** | Paste any text → Ollama embeds it with `nomic-embed-text` (768D) |
 | **Hybrid RAG Pipeline** | HNSW retrieves candidates → title-weighted lexical reranking → local LLM answers from evidence |
+| **Retrieval Inspector** | Inspect ranked passages and semantic, lexical and hybrid score components before generation |
 | **Full REST API** | CRUD endpoints: insert, delete, search, benchmark, hnsw-info |
 
 ---
