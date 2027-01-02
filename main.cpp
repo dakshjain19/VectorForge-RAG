@@ -592,14 +592,26 @@ public:
 // =====================================================================
 
 std::string jS(const std::string& s) {
+    static const char* hex = "0123456789abcdef";
     std::string o = "\"";
-    for (char c : s) {
-        if      (c == '"')  o += "\"";
-        else if (c == '\\') o += "\\";
-        else if (c == '\n') o += "\\n";
-        else if (c == '\r') o += "\\r";
-        else if (c == '\t') o += "\\t";
-        else                o += c;
+    for (unsigned char ch : s) {
+        switch (ch) {
+            case '"':  o += "\\\""; break;
+            case '\\': o += "\\\\"; break;
+            case '\b': o += "\\b"; break;
+            case '\f': o += "\\f"; break;
+            case '\n': o += "\\n"; break;
+            case '\r': o += "\\r"; break;
+            case '\t': o += "\\t"; break;
+            default:
+                if (ch < 0x20) {
+                    o += "\\u00";
+                    o += hex[(ch >> 4) & 0x0f];
+                    o += hex[ch & 0x0f];
+                } else {
+                    o += static_cast<char>(ch);
+                }
+        }
     }
     return o + '"';
 }
@@ -621,7 +633,7 @@ std::vector<float> parseVec(const std::string& s) {
     return v;
 }
 
-// Extract a JSON string field value (handles basic escape sequences)
+// Extract a JSON string field value, including standard escapes and UTF-16 escapes.
 std::string extractStr(const std::string& body, const std::string& key) {
     size_t p = body.find('"' + key + '"');
     if (p == std::string::npos) return "";
@@ -630,22 +642,77 @@ std::string extractStr(const std::string& body, const std::string& key) {
     if (p >= body.size() || body[p] != '"') return "";
     p++;
     std::string result;
+    auto hexDigit = [](char ch) -> int {
+        if (ch >= '0' && ch <= '9') return ch - '0';
+        if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+        if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+        return -1;
+    };
+    auto appendUtf8 = [&](unsigned int code) {
+        if (code <= 0x7f) result += static_cast<char>(code);
+        else if (code <= 0x7ff) {
+            result += static_cast<char>(0xc0 | (code >> 6));
+            result += static_cast<char>(0x80 | (code & 0x3f));
+        } else if (code <= 0xffff) {
+            result += static_cast<char>(0xe0 | (code >> 12));
+            result += static_cast<char>(0x80 | ((code >> 6) & 0x3f));
+            result += static_cast<char>(0x80 | (code & 0x3f));
+        } else {
+            result += static_cast<char>(0xf0 | (code >> 18));
+            result += static_cast<char>(0x80 | ((code >> 12) & 0x3f));
+            result += static_cast<char>(0x80 | ((code >> 6) & 0x3f));
+            result += static_cast<char>(0x80 | (code & 0x3f));
+        }
+    };
     while (p < body.size()) {
         if (body[p] == '"') break;
         if (body[p] == '\\' && p + 1 < body.size()) {
-            p++;
+            ++p;
             switch (body[p]) {
-                case '"':  result += '"';  break;
+                case '"':  result += '"'; break;
                 case '\\': result += '\\'; break;
+                case '/':  result += '/'; break;
+                case 'b':  result += '\b'; break;
+                case 'f':  result += '\f'; break;
                 case 'n':  result += '\n'; break;
                 case 'r':  result += '\r'; break;
                 case 't':  result += '\t'; break;
-                default:   result += body[p]; break;
+                case 'u': {
+                    if (p + 4 >= body.size()) return "";
+                    unsigned int code = 0;
+                    for (int i = 1; i <= 4; ++i) {
+                        int digit = hexDigit(body[p + i]);
+                        if (digit < 0) return "";
+                        code = (code << 4) | static_cast<unsigned int>(digit);
+                    }
+                    p += 4;
+                    if (code >= 0xd800 && code <= 0xdbff &&
+                        p + 6 < body.size() && body[p + 1] == '\\' && body[p + 2] == 'u') {
+                        unsigned int low = 0;
+                        bool validLow = true;
+                        for (int i = 3; i <= 6; ++i) {
+                            int digit = hexDigit(body[p + i]);
+                            if (digit < 0) { validLow = false; break; }
+                            low = (low << 4) | static_cast<unsigned int>(digit);
+                        }
+                        if (validLow && low >= 0xdc00 && low <= 0xdfff) {
+                            code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
+                            p += 6;
+                        } else {
+                            code = 0xfffd;
+                        }
+                    } else if (code >= 0xdc00 && code <= 0xdfff) {
+                        code = 0xfffd;
+                    }
+                    appendUtf8(code);
+                    break;
+                }
+                default: return "";
             }
         } else {
             result += body[p];
         }
-        p++;
+        ++p;
     }
     return result;
 }
