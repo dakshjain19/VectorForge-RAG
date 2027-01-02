@@ -59,7 +59,7 @@ The full 52-query run inserted 26 curated reference documents. Every query has e
 
 With one relevant title per query, perfect precision at K=3 is 1/3, assuming three returned results. The reported context precision is consistent with this label design. The evaluator's PASS/MISS label measures whether the labelled title appears in the top-K results; it does not judge answer truth, citation correctness, abstention quality, or semantic completeness. Keyword coverage is a lexical diagnostic only and must not be described as factual accuracy.
 
-The latest neighbor-diversity PR run repeated retrieval over all 52 questions and generated 10 answers: Hit Rate@3 100%, MRR@3 95.83%, Context Precision@3 33.33%, answer keyword coverage 76.67%, and mean generation time 13.41 s. The 10-answer sample is smaller than the earlier 52-answer run, so keyword coverage and latency should not be compared as a controlled before/after improvement. The CI now uses `pipefail` so evaluator failures cannot be hidden by `tee`.
+The latest neighbor-diversity PR run repeated retrieval over all 52 questions and generated 10 answers: Hit Rate@3 100%, MRR@3 95.83%, Context Precision@3 33.33%, answer keyword coverage 70.00%, and mean generation time 11.70 s. The 10-answer sample is smaller than the earlier 52-answer run, so keyword coverage and latency should not be compared as a controlled before/after improvement. The CI now uses `pipefail` so evaluator failures cannot be hidden by `tee`.
 
 ## Retrieval change in PR #1
 
