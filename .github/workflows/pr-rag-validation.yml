@@ -11,6 +11,7 @@ on:
       - "ollama-entrypoint.sh"
       - ".github/workflows/pr-rag-validation.yml"
       - "README.md"
+      - "docs/**"
 
 permissions:
   contents: read
