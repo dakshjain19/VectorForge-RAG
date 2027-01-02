@@ -369,7 +369,7 @@ const DIM_COL = ['#00d9ff','#00d9ff','#00d9ff','#00d9ff','#b388ff','#b388ff','#b
 // ════════════════════════════════════════════════════════════
 let allItems = [], pcaPoints = [], hitIds = new Set(), queryPt = null;
 let hoverItem = null, pulse = 0, selAlgo = 'hnsw', searchResults = [];
-let readOnlyMode = false;
+let readOnlyMode = true;
 
 // ════════════════════════════════════════════════════════════
 //  TABS
@@ -901,6 +901,7 @@ function toggleCtx(i) {
 // ════════════════════════════════════════════════════════════
 resize(); drawFrame();
 loadItems().then(loadHNSW);
+applyReadOnlyMode();
 checkOllamaStatus();
 </script>
 </body>
