@@ -7,6 +7,7 @@ on:
       - "benchmarks/**"
       - "main.cpp"
       - ".github/workflows/pr-ann-benchmark.yml"
+      - "README.md"
 
 permissions:
   contents: read
