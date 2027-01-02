@@ -356,6 +356,7 @@ What happens behind the scenes:
 | `DELETE` | `/doc/delete/:id` | — | Delete document chunk |
 | `POST` | `/doc/ask` | `{"question":"...","k":3}` | RAG: retrieve + generate |
 | `GET` | `/status` | — | Ollama status and model info |
+| `GET` | `/metrics` | — | Prometheus gauges for vector/document counts, embedding dimensions, Ollama availability and read-only mode |
 
 ---
 
