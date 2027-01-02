@@ -75,6 +75,8 @@ COPY . .
 RUN g++ -std=c++17 -O2 -Wall -Wextra main.cpp -o db -pthread
 
 FROM ubuntu:22.04 AS runner
+RUN apt-get update && apt-get install -y --no-install-recommends util-linux \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=builder /app/db .
 COPY --from=builder /app/index.html .
@@ -108,6 +110,8 @@ services:
     environment:
       SERVER_HOST: 0.0.0.0
       OLLAMA_HOST: ollama
+      # This localhost-only development/CI stack is writable.
+      PUBLIC_DEMO: "false"
     volumes:
       - vector_data:/app/data
     depends_on:
