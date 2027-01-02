@@ -944,6 +944,14 @@ struct DocItem {
     std::vector<float> emb;
 };
 
+struct DocSearchHit {
+    DocItem item;
+    float semanticScore = 0.0f;
+    float lexicalCoverage = 0.0f;
+    float hybridScore = 0.0f;
+    float distance = 1.0f;
+};
+
 class DocumentDB {
     std::unordered_map<int, DocItem> store;
     const std::string dataFile = "data/documents.bin";
@@ -1053,8 +1061,10 @@ public:
     }
 
     // Hybrid retrieval: retrieve a wider dense candidate pool, then rerank it
-    // using cosine similarity plus title/body lexical coverage.
-    std::vector<std::pair<float, DocItem>> search(
+    // using cosine similarity plus title/body lexical coverage. The detailed
+    // form powers the read-only Inspector API; search() preserves the legacy
+    // pair<distance, DocItem> response used by existing callers.
+    std::vector<DocSearchHit> inspect(
         const std::vector<float>& q, int k, const std::string& queryText)
     {
         std::lock_guard<std::mutex> lk(mu);
@@ -1069,7 +1079,7 @@ public:
                    : hnsw.knn(q, candidateCount, std::max(200, candidateCount * 2), cosine);
 
         const auto queryTokens = retrievalTokens(queryText);
-        std::vector<std::pair<float, DocItem>> ranked;
+        std::vector<DocSearchHit> ranked;
         ranked.reserve(raw.size());
         for (const auto& [denseDistance, id] : raw) {
             auto it = store.find(id);
@@ -1077,12 +1087,22 @@ public:
             const float semantic = std::clamp(1.0f - denseDistance, 0.0f, 1.0f);
             const float lexical = lexicalCoverage(queryTokens, it->second.title, it->second.text);
             const float score = 0.78f * semantic + 0.22f * lexical;
-            ranked.push_back({1.0f - score, it->second});
+            ranked.push_back({it->second, semantic, lexical, score, 1.0f - score});
         }
         std::sort(ranked.begin(), ranked.end(),
-                  [](const auto& a, const auto& b){ return a.first < b.first; });
+                  [](const auto& a, const auto& b){ return a.hybridScore > b.hybridScore; });
         if (static_cast<int>(ranked.size()) > k) ranked.resize(k);
         return ranked;
+    }
+
+    std::vector<std::pair<float, DocItem>> search(
+        const std::vector<float>& q, int k, const std::string& queryText)
+    {
+        const auto detailed = inspect(q, k, queryText);
+        std::vector<std::pair<float, DocItem>> out;
+        out.reserve(detailed.size());
+        for (const auto& hit : detailed) out.push_back({hit.distance, hit.item});
+        return out;
     }
 
     bool remove(int id) {
@@ -1200,8 +1220,16 @@ OllamaClient ollama(ollamaHost, 11434);
     // Public demo is read-only: block every state-changing HTTP method.
     // This is enforced server-side, not merely by hiding UI controls.
     svr.set_pre_routing_handler([publicDemo](const httplib::Request& req, httplib::Response& res) {
-        if (publicDemo && (req.method == "POST" || req.method == "PUT" ||
-                           req.method == "PATCH" || req.method == "DELETE")) {
+        // These POST routes are read-only queries. Keep them available in the
+        // public demo while blocking every state-changing method and POST route.
+        const bool readOnlyPost =
+            req.method == "POST" &&
+            (req.path == "/doc/search" || req.path == "/doc/ask" ||
+             req.path == "/doc/inspect");
+        const bool mutationMethod =
+            req.method == "PUT" || req.method == "PATCH" || req.method == "DELETE" ||
+            (req.method == "POST" && !readOnlyPost);
+        if (publicDemo && mutationMethod) {
             res.status = 403;
             res.set_content("{\"error\":\"This public demo is read-only.\"}", "application/json");
             return httplib::Server::HandlerResponse::Handled;
@@ -1420,6 +1448,42 @@ OllamaClient ollama(ollamaHost, 11434);
                << '}';
         }
         ss << ']';
+        res.set_content(ss.str(), "application/json");
+    });
+
+    // POST /doc/inspect {"question":"...","k":3}
+    // Read-only diagnostic endpoint: exposes the hybrid retrieval score components.
+    svr.Post("/doc/inspect", [&](const httplib::Request& req, httplib::Response& res) {
+        cors(res);
+        auto question = extractStr(req.body, "question");
+        int k = std::clamp(extractInt(req.body, "k", 3), 1, 20);
+        if (question.empty()) {
+            res.status = 400;
+            res.set_content("{\"error\":\"need question\"}", "application/json");
+            return;
+        }
+
+        auto qEmb = ollama.embed(question);
+        if (qEmb.empty()) {
+            res.status = 503;
+            res.set_content("{\"error\":\"Ollama unavailable\"}", "application/json");
+            return;
+        }
+
+        const auto hits = docDB.inspect(qEmb, k, question);
+        std::ostringstream ss;
+        ss << "{\"contexts\":[";
+        for (size_t i = 0; i < hits.size(); ++i) {
+            if (i) ss << ',';
+            ss << "{\"id\":" << hits[i].item.id
+               << ",\"title\":" << jS(hits[i].item.title)
+               << ",\"text\":" << jS(hits[i].item.text)
+               << ",\"semanticScore\":" << std::fixed << std::setprecision(4) << hits[i].semanticScore
+               << ",\"lexicalCoverage\":" << hits[i].lexicalCoverage
+               << ",\"hybridScore\":" << hits[i].hybridScore
+               << ",\"distance\":" << hits[i].distance << '}';
+        }
+        ss << "]}";
         res.set_content(ss.str(), "application/json");
     });
 
