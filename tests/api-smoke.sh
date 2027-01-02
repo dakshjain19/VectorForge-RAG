@@ -91,7 +91,21 @@ PID=$!
 wait_for_server
 grep -q '"readOnly":true' /tmp/vectorforge-status.json
 curl -fsS http://127.0.0.1:8080/metrics | grep -q '^vectorforge_read_only 1'
+
+# Read-only retrieval endpoints must remain usable on the public demo.
+# Ollama is absent in this smoke test, so they may return an availability error,
+# but the server must not reject these query-only POST routes as writes.
+CODE="$(curl -sS -o /tmp/vectorforge-public-search.json -w '%{http_code}' -X POST http://127.0.0.1:8080/doc/search -H 'Content-Type: application/json' --data '{"question":"read-only query","k":3}')"
+test "$CODE" != "403"
+CODE="$(curl -sS -o /tmp/vectorforge-public-inspect.json -w '%{http_code}' -X POST http://127.0.0.1:8080/doc/inspect -H 'Content-Type: application/json' --data '{"question":"read-only inspector query","k":3}')"
+test "$CODE" != "403"
+
+# All state-changing routes remain blocked.
 CODE="$(curl -sS -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/insert -H 'Content-Type: application/json' --data '{"metadata":"must-not-write","category":"test","embedding":[0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1]}')"
+test "$CODE" = "403"
+CODE="$(curl -sS -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/doc/insert -H 'Content-Type: application/json' --data '{"title":"blocked","text":"must not be stored"}')"
+test "$CODE" = "403"
+CODE="$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE http://127.0.0.1:8080/doc/delete/1)"
 test "$CODE" = "403"
 ! curl -fsS http://127.0.0.1:8080/items | grep -q 'must-not-write'
 
