@@ -1,0 +1,35 @@
+name: Docker runtime validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - "main.cpp"
+      - "index.html"
+      - ".github/workflows/docker-runtime-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  non-root-container:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production image
+        run: docker build -t vectorforge-rag:pr .
+      - name: Start read-only demo container
+        run: |
+          docker run -d --name vectorforge-pr -p 127.0.0.1:8080:8080 vectorforge-rag:pr
+          trap 'docker rm -f vectorforge-pr >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/status >/tmp/vectorforge-status.json; then
+              break
+            fi
+            sleep 1
+          done
+          grep -q '"docCount":' /tmp/vectorforge-status.json
+          test "$(docker exec vectorforge-pr id -u)" = "10001"
+          docker exec vectorforge-pr sh -c 'test -w /app/data'
