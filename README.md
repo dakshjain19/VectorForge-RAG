@@ -369,7 +369,9 @@ VectorForge-RAG/
 ├── .github/
 │   └── workflows/
 │       ├── build.yml
-│       └── integration-evaluation.yml
+│       ├── integration-evaluation.yml
+│       ├── pr-ann-benchmark.yml
+│       └── pr-rag-validation.yml
 ├── benchmarks/
 │   ├── ann_benchmark.cpp
 │   └── generate_embedding_vectors.py
@@ -384,6 +386,9 @@ VectorForge-RAG/
 ├── ATTRIBUTION.md
 ├── Dockerfile
 ├── docker-compose.yml
+├── docs/
+│   ├── ENGINEERING_VALIDATION.md
+│   └── PORTFOLIO_AND_INTERVIEW.md
 ├── httplib.h
 ├── index.html
 ├── LICENSE
