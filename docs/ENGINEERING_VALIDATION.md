@@ -53,6 +53,16 @@ The application server blocks POST, PUT, PATCH, and DELETE when `PUBLIC_DEMO=tru
 
 The app does not become production-secure solely by setting read-only mode. Review upload size, request limits, CORS allowlists, timeouts, persistent storage, concurrency and service isolation before public write access.
 
+The current hardening branch also adds:
+- A 1 MiB HTTP request-body ceiling before parsing or embedding.
+- Correct JSON string escaping and Unicode escape decoding; the API smoke test round-trips quotes, backslashes, control characters and emoji.
+- A `GET /metrics` Prometheus exposition endpoint with gauges for demo vectors, document chunks, embedding dimensions, Ollama availability and read-only mode.
+- A UI read-only badge and hidden mutation controls driven by the server's `readOnly` field. The server-side 403 guard remains the security boundary.
+- Container startup ownership repair for existing root-owned data volumes, followed by dropping the server process to UID/GID 10001.
+- Primary/backup snapshot fallback for both vector and document stores, with parsing completed in temporary collections before publishing records.
+
+The PR CI evaluates retrieval across all 52 curated questions and samples 10 answer generations to keep repeated pull-request runs practical. The earlier full 52-generation artifact remains a historical result; it is not replaced by the smaller PR-CI sample. The RAG workflow uses shell `pipefail` so a Python evaluator failure cannot be hidden by `tee`.
+
 ## Reproducibility commands
 
 ```bash
