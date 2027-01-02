@@ -39,6 +39,9 @@ required = [
     "@media (prefers-reduced-motion: reduce)",
     'id="readOnlyBadge"',
     "readOnlyMode=!!d.readOnly",
+    "INSPECTOR",
+    "async function inspectDocuments()",
+    "/doc/inspect",
 ]
 missing = [item for item in required if item not in html]
 if missing:
