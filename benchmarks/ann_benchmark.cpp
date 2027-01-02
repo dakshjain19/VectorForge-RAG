@@ -65,32 +65,23 @@ int main(int argc, char** argv) {
         constexpr int K = 10;
         constexpr int QUERY_COUNT = 100;
         const std::vector<int> sizes = {1000, 5000, 10000};
+        const std::vector<int> mValues = {8, 16, 24};
+        const std::vector<int> efConstructionValues = {100, 200, 400};
         const std::vector<int> efSearchValues = {50, 100, 200, 400, 800};
         if (static_cast<int>(corpus.queries.size()) < QUERY_COUNT)
             throw std::runtime_error("At least 100 query embeddings are required");
 
-        std::cout << "dataset_size,dimensions,hnsw_build_ms,queries,k,ef_search,"
-                     "hnsw_recall_at_10,bruteforce_avg_us,hnsw_avg_us,"
-                     "hnsw_p50_us,hnsw_p95_us\n";
+        std::cout << "dataset_size,dimensions,m,ef_construction,hnsw_build_ms,"
+                     "queries,k,ef_search,hnsw_recall_at_10,bruteforce_avg_us,"
+                     "hnsw_avg_us,hnsw_p50_us,hnsw_p95_us\n";
 
         for (int n : sizes) {
             BruteForce brute;
-            HNSW hnsw(16, 200);
-
             for (int i = 0; i < n; ++i) {
                 VectorItem item{i + 1, "ollama-embedding", "text-corpus",
                                 corpus.documents[static_cast<size_t>(i)]};
                 brute.insert(item);
             }
-
-            const auto buildStart = std::chrono::steady_clock::now();
-            for (int i = 0; i < n; ++i) {
-                VectorItem item{i + 1, "ollama-embedding", "text-corpus",
-                                corpus.documents[static_cast<size_t>(i)]};
-                hnsw.insert(item, cosine);
-            }
-            const double hnswBuildMs = std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - buildStart).count();
 
             std::vector<std::vector<std::pair<float, int>>> exactResults;
             std::vector<double> bruteTimes;
@@ -101,37 +92,53 @@ int main(int argc, char** argv) {
                 auto exact = brute.knn(q, K, cosine);
                 bruteTimes.push_back(std::chrono::duration<double, std::micro>(
                     std::chrono::steady_clock::now() - start).count());
-
                 exactResults.push_back(std::move(exact));
             }
 
-            for (int efSearch : efSearchValues) {
-                std::vector<double> annTimes;
-                int relevantFound = 0;
-                for (int qi = 0; qi < QUERY_COUNT; ++qi) {
-                    const auto& q = corpus.queries[static_cast<size_t>(qi)];
-                    const auto start = std::chrono::steady_clock::now();
-                    auto ann = hnsw.knn(q, K, efSearch, cosine);
-                    annTimes.push_back(std::chrono::duration<double, std::micro>(
-                        std::chrono::steady_clock::now() - start).count());
+            // Sweep graph degree and construction effort separately from query
+            // effort so the recall/build-time trade-off is visible.
+            for (int m : mValues) {
+                for (int efConstruction : efConstructionValues) {
+                    HNSW hnsw(m, efConstruction);
+                    const auto buildStart = std::chrono::steady_clock::now();
+                    for (int i = 0; i < n; ++i) {
+                        VectorItem item{i + 1, "ollama-embedding", "text-corpus",
+                                        corpus.documents[static_cast<size_t>(i)]};
+                        hnsw.insert(item, cosine);
+                    }
+                    const double hnswBuildMs = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - buildStart).count();
 
-                    std::set<int> exactIds;
-                    for (const auto& hit : exactResults[static_cast<size_t>(qi)])
-                        exactIds.insert(hit.second);
-                    for (const auto& hit : ann)
-                        if (exactIds.count(hit.second)) ++relevantFound;
+                    for (int efSearch : efSearchValues) {
+                        std::vector<double> annTimes;
+                        int relevantFound = 0;
+                        for (int qi = 0; qi < QUERY_COUNT; ++qi) {
+                            const auto& q = corpus.queries[static_cast<size_t>(qi)];
+                            const auto start = std::chrono::steady_clock::now();
+                            auto ann = hnsw.knn(q, K, efSearch, cosine);
+                            annTimes.push_back(std::chrono::duration<double, std::micro>(
+                                std::chrono::steady_clock::now() - start).count());
+
+                            std::set<int> exactIds;
+                            for (const auto& hit : exactResults[static_cast<size_t>(qi)])
+                                exactIds.insert(hit.second);
+                            for (const auto& hit : ann)
+                                if (exactIds.count(hit.second)) ++relevantFound;
+                        }
+
+                        const double recall = static_cast<double>(relevantFound) /
+                                              (QUERY_COUNT * K);
+                        std::cout << n << ',' << corpus.dimensions << ','
+                                  << m << ',' << efConstruction << ','
+                                  << std::fixed << std::setprecision(2) << hnswBuildMs
+                                  << ',' << QUERY_COUNT << ',' << K << ',' << efSearch << ','
+                                  << std::setprecision(4) << recall << ','
+                                  << std::setprecision(2) << mean(bruteTimes) << ','
+                                  << mean(annTimes) << ','
+                                  << percentile(annTimes, 0.50) << ','
+                                  << percentile(annTimes, 0.95) << '\n';
+                    }
                 }
-
-                const double recall = static_cast<double>(relevantFound) /
-                                      (QUERY_COUNT * K);
-                std::cout << n << ',' << corpus.dimensions << ','
-                          << std::fixed << std::setprecision(2) << hnswBuildMs
-                          << ',' << QUERY_COUNT << ',' << K << ',' << efSearch << ','
-                          << std::setprecision(4) << recall << ','
-                          << std::setprecision(2) << mean(bruteTimes) << ','
-                          << mean(annTimes) << ','
-                          << percentile(annTimes, 0.50) << ','
-                          << percentile(annTimes, 0.95) << '\n';
             }
         }
     } catch (const std::exception& error) {
