@@ -102,7 +102,7 @@ def main():
                 keyword_scores.append(
                     sum(1 for word in keywords if word in answer) / max(1, len(keywords))
                 )
-                citations = re.findall(r"\\[(\\d+)\\]", answer)
+                citations = re.findall(r"\[(\d+)\]", answer)
                 contexts_for_answer = answer_result.get("contexts", [])
                 citation_validity_scores.append(
                     1 if citations and all(1 <= int(c) <= len(contexts_for_answer)
