@@ -13,13 +13,36 @@ This document records reproducible evidence and engineering caveats for the curr
 
 The January 2, 2027 workflow generated 10,000 document vectors and 100 query vectors using Ollama `nomic-embed-text`. The source texts are deterministic templated technical records, not a production document corpus. The configured output dimension was 768.
 
-| N | Dimensions | Build (ms) | Queries | K | HNSW Recall@10 | Brute force mean (µs) | KD-tree traversal mean (µs) | HNSW mean (µs) |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1,000 | 768 | 860.43 | 100 | 10 | 0.8350 | 634.38 | 676.52 | 92.61 |
-| 5,000 | 768 | 4,347.93 | 100 | 10 | 0.4780 | 3,421.83 | 3,754.96 | 263.04 |
-| 10,000 | 768 | 8,665.76 | 100 | 10 | 0.3620 | 8,202.18 | 9,065.18 | 202.07 |
+### Baseline before neighbor-diversity selection
 
-Latency is arithmetic mean over 100 queries on a GitHub-hosted Ubuntu 22.04 runner. HNSW is substantially faster in this measured workload but recall degrades as collection size grows. This is not evidence of a universal speedup or production throughput. KD-tree is invoked with axis pruning disabled in the benchmark, so those timings must be interpreted as a traversal baseline and not as optimized KD-tree performance. The corpus generator repeats 20 topic templates with deterministic variants; it should be complemented with diverse, independently sourced and query-labelled data before making general retrieval claims.
+The first efSearch sweep showed that increasing search effort alone did not fix graph connectivity:
+
+| N | efSearch | Recall@10 | Brute force mean (µs) | HNSW mean (µs) |
+|---:|---:|---:|---:|---:|
+| 1,000 | 50–800 | 83.50% | 788.13 | 87–92 |
+| 5,000 | 50 | 47.80% | 3,994.60 | 180.10 |
+| 5,000 | 100–800 | 49.30% | 3,994.60 | 220–292 |
+| 10,000 | 50–800 | 36.20% | 8,060.26 | 136–145 |
+
+### After neighbor-diversity selection
+
+The C++ HNSW builder now applies the standard diversity heuristic when selecting new and reciprocal neighbors, filling unused degree slots with the nearest remaining candidates. The same deterministic 768D corpus, 100 queries, M=16 and efConstruction=200 were used:
+
+| N | HNSW build (ms) | efSearch | Recall@10 | Brute force mean (µs) | HNSW mean (µs) | HNSW p50 (µs) | HNSW p95 (µs) |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1,000 | 1,915.63 | 50 | 100% | 466.59 | 124.82 | 121.62 | 170.31 |
+| 1,000 | 1,915.63 | 100 | 100% | 466.59 | 283.05 | 284.47 | 334.93 |
+| 1,000 | 1,915.63 | 200 | 100% | 466.59 | 445.60 | 436.94 | 498.49 |
+| 5,000 | 10,715.66 | 50 | 100% | 2,383.30 | 199.42 | 179.14 | 333.48 |
+| 5,000 | 10,715.66 | 100 | 100% | 2,383.30 | 243.56 | 230.69 | 341.61 |
+| 5,000 | 10,715.66 | 200 | 100% | 2,383.30 | 368.54 | 357.82 | 508.02 |
+| 10,000 | 20,866.18 | 50 | 97% | 4,691.32 | 241.91 | 226.61 | 365.89 |
+| 10,000 | 20,866.18 | 100 | 100% | 4,691.32 | 344.86 | 336.51 | 448.64 |
+| 10,000 | 20,866.18 | 200 | 100% | 4,691.32 | 466.76 | 452.95 | 575.74 |
+
+At 10K, efSearch=100 gives 100% Recall@10 at 344.86 µs mean versus 4,691.32 µs brute force (about 13.6× faster in this runner/workload). efSearch=50 is faster but measured 97% recall; efSearch=200 also reaches 100% recall but is slower. The diversity heuristic improves 10K recall from 36.2% to 100% at efSearch 100, while increasing HNSW build time from roughly 10.4 s to 20.9 s. This is a measured trade-off, not a production guarantee.
+
+The benchmark measures raw ANN search, not the full DocumentDB hybrid reranking endpoint. The source corpus remains deterministic templated technical text (20 topics with repeated variants), not a production customer corpus. Results should be complemented with independent datasets, repeated runs, and a sweep of M/efConstruction before making general retrieval claims. KD-Tree is not timed in the current sweep because cosine distance has no valid axis-aligned pruning lower bound; its earlier full-traversal comparison was not optimized KD-Tree performance.
 
 ## RAG evaluation evidence
 
@@ -36,9 +59,11 @@ The full 52-query run inserted 26 curated reference documents. Every query has e
 
 With one relevant title per query, perfect precision at K=3 is 1/3, assuming three returned results. The reported context precision is consistent with this label design. The evaluator's PASS/MISS label measures whether the labelled title appears in the top-K results; it does not judge answer truth, citation correctness, abstention quality, or semantic completeness. Keyword coverage is a lexical diagnostic only and must not be described as factual accuracy.
 
+The latest neighbor-diversity PR run repeated retrieval over all 52 questions and generated 10 answers: Hit Rate@3 100%, MRR@3 95.83%, Context Precision@3 33.33%, answer keyword coverage 76.67%, and mean generation time 13.41 s. The 10-answer sample is smaller than the earlier 52-answer run, so keyword coverage and latency should not be compared as a controlled before/after improvement. The CI now uses `pipefail` so evaluator failures cannot be hidden by `tee`.
+
 ## Retrieval change in PR #1
 
-The PR expands the dense candidate pool, switches to brute-force candidate generation up to 256 stored items, and uses HNSW with a larger search effort at larger sizes. It reranks candidates with 0.78 cosine similarity and 0.22 lexical coverage, with extra weight on terms in titles. The generation prompt instructs the model to rely only on passages and cite passage numbers.
+The PR expands the dense candidate pool, switches to brute-force candidate generation up to 256 stored items, applies HNSW neighbor-diversity selection during graph construction, and uses HNSW with configurable search effort at larger sizes. It reranks candidates with 0.78 cosine similarity and 0.22 lexical coverage, with extra weight on terms in titles. The generation prompt instructs the model to rely only on passages and cite passage numbers.
 
 Limitations to investigate:
 - The lexical component cannot recover documents missing from the dense candidate pool.
@@ -80,7 +105,7 @@ The last command removes containers but preserves named volumes. Do not append `
 
 ## Priorities
 
-1. Improve HNSW recall/latency trade-off with parameter sweeps and independent recall tests.
+1. Sweep HNSW M and efConstruction next; validate candidate-pool recall as well as Recall@10 and latency percentiles on independent datasets.
 2. Add a diverse corpus with multiple relevant passages per question and negative/abstention cases.
 3. Evaluate generated answer correctness, citation entailment and abstention with blinded human review or a validated judge protocol.
 4. Add tests for malformed/oversized requests, concurrent mutation, persistence crash recovery, duplicate IDs and index deletion.
