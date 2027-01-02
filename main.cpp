@@ -180,7 +180,10 @@ class KDTree {
     int dims;
 
     void destroy(KDNode* n) {
-        if (!n) return; destroy(n->left); destroy(n->right); delete n;
+        if (!n) return;
+        destroy(n->left);
+        destroy(n->right);
+        delete n;
     }
 
     KDNode* ins(KDNode* n, const VectorItem& v, int d) {
@@ -1223,11 +1226,13 @@ OllamaClient ollama(ollamaHost, 11434);
         ss << "{\"topLayer\":" << gi.topLayer << ",\"nodeCount\":" << gi.nodeCount
            << ",\"nodesPerLayer\":[";
         for (size_t i = 0; i < gi.nodesPerLayer.size(); i++) {
-            if (i) ss << ','; ss << gi.nodesPerLayer[i];
+            if (i) ss << ',';
+            ss << gi.nodesPerLayer[i];
         }
         ss << "],\"edgesPerLayer\":[";
         for (size_t i = 0; i < gi.edgesPerLayer.size(); i++) {
-            if (i) ss << ','; ss << gi.edgesPerLayer[i];
+            if (i) ss << ',';
+            ss << gi.edgesPerLayer[i];
         }
         ss << "],\"nodes\":[";
         for (size_t i = 0; i < gi.nodes.size(); i++) {
