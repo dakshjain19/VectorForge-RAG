@@ -40,8 +40,9 @@ jobs:
           docker compose logs
           exit 1
       - name: Run retrieval and answer evaluation for all 52 questions
-        run: set -o pipefail
-python3 evaluation/rag_eval.py --base-url http://127.0.0.1:8080 --generation-sample 10 --verify-empty-abstention | tee rag-eval-report.txt
+        run: |
+          set -o pipefail
+          python3 evaluation/rag_eval.py --base-url http://127.0.0.1:8080 --generation-sample 10 --verify-empty-abstention | tee rag-eval-report.txt
       - name: Upload full RAG evaluation report
         if: always()
         uses: actions/upload-artifact@v4
