@@ -10,7 +10,7 @@ PID=$!
 cleanup() {
   kill "$PID" 2>/dev/null || true
   wait "$PID" 2>/dev/null || true
-  rm -f /tmp/vectorforge-db /tmp/vectorforge-test.log /tmp/vectorforge-status.json /tmp/vectorforge-invalid.json /tmp/vectorforge-origin.json
+  rm -f /tmp/vectorforge-db /tmp/vectorforge-test.log /tmp/vectorforge-status.json /tmp/vectorforge-invalid.json /tmp/vectorforge-origin.json /tmp/vectorforge-oversize.txt
 }
 trap cleanup EXIT
 
@@ -32,6 +32,11 @@ curl -fsS "http://127.0.0.1:8080/search?v=$Q&k=5&metric=cosine&algo=kdtree" | gr
 CODE="$(curl -sS -o /tmp/vectorforge-invalid.json -w '%{http_code}' -X POST http://127.0.0.1:8080/insert -H 'Content-Type: application/json' --data '{"metadata":"bad","category":"test","embedding":[1,2]}')"
 test "$CODE" = "400"
 ! curl -fsS http://127.0.0.1:8080/items | grep -q '"metadata":"bad"'
+
+# Reject oversized request bodies before JSON parsing or expensive processing.
+head -c 1048577 /dev/zero | tr '\\0' 'x' >/tmp/vectorforge-oversize.txt
+CODE="$(curl -sS -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/insert -H 'Content-Type: application/json' --data-binary @/tmp/vectorforge-oversize.txt)"
+test "$CODE" = "413"
 
 CODE="$(curl -sS -o /tmp/vectorforge-origin.json -w '%{http_code}' -H 'Origin: https://attacker.example' http://127.0.0.1:8080/status)"
 test "$CODE" = "403"
