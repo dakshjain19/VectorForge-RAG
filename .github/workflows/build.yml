@@ -19,3 +19,5 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y g++ curl
       - name: Build and run API smoke tests
         run: bash tests/api-smoke.sh
+      - name: Check dashboard JavaScript and responsive/read-only markers
+        run: python3 tests/frontend-smoke.py
