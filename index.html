@@ -132,6 +132,13 @@ button {
 .ollama-status.ok { border-color: rgba(166,227,161,.3); }
 .ollama-status.err { border-color: rgba(243,139,168,.3); }
 
+.inspect-scores { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin:8px 0; }
+.inspect-score { background:var(--card); border:1px solid var(--border); border-radius:5px; padding:6px; min-width:0; }
+.inspect-score-label { color:var(--muted); font-size:8px; letter-spacing:.7px; text-transform:uppercase; }
+.inspect-score-value { color:var(--cs); font-size:12px; font-weight:600; margin-top:3px; font-variant-numeric:tabular-nums; }
+.inspect-text { color:var(--muted); font-size:10px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
+.inspect-card { background:var(--bg); border:1px solid var(--border); border-radius:7px; padding:10px; }
+.inspect-card-title { color:var(--green); font-size:11px; line-height:1.5; margin-bottom:6px; }
 /* ── CHAT ── */
 .chat-history { display: flex; flex-direction: column; gap: 12px; }
 .chat-q { background: rgba(108,99,255,.12); border: 1px solid rgba(108,99,255,.25); border-radius: 7px; padding: 10px 12px; font-size: 12px; line-height: 1.5; }
@@ -191,6 +198,7 @@ button {
   <span class="badge">KD-TREE</span>
   <span class="badge">BRUTE FORCE</span>
   <span class="badge" id="ollamaBadge">OLLAMA…</span>
+  <span class="badge" id="readOnlyBadge" style="display:none">READ-ONLY DEMO</span>
   <span id="statsLabel">loading…</span>
 </header>
 
@@ -236,7 +244,7 @@ button {
         <div class="leg-row"><div class="dot" style="background:var(--green);box-shadow:0 0 5px var(--green)"></div>Documents (RAG)</div>
       </div>
     </div>
-    <div>
+    <div id="demoInsertSection">
       <div class="sec">Insert Demo Vector</div>
       <div style="display:flex;flex-direction:column;gap:6px">
         <input type="text" id="addMeta" placeholder="Description…" />
@@ -263,6 +271,7 @@ button {
     <div class="tabs">
       <div class="tab on"  onclick="switchTab('search')">SEARCH</div>
       <div class="tab"     onclick="switchTab('docs')">DOCUMENTS</div>
+      <div class="tab"     onclick="switchTab('inspect')">INSPECTOR</div>
       <div class="tab"     onclick="switchTab('rag')">ASK AI</div>
     </div>
 
@@ -301,7 +310,7 @@ button {
         <div class="sec">Ollama Status</div>
         <div class="ollama-status" id="ollamaStatus">Checking…</div>
       </div>
-      <div>
+      <div id="docInsertSection">
         <div class="sec">Insert Document</div>
         <div style="display:flex;flex-direction:column;gap:8px">
           <input type="text" id="docTitle" placeholder="Document title / topic…" />
@@ -314,6 +323,29 @@ button {
         <div class="sec">Stored Documents (<span id="docCountLabel">0</span>)</div>
         <div class="doc-list" id="docList">
           <div style="color:var(--muted);font-size:11px">No documents yet. Insert some above.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB: RETRIEVAL INSPECTOR -->
+    <div class="tab-content" id="tab-inspect">
+      <div>
+        <div class="sec">Hybrid Retrieval Inspector</div>
+        <textarea id="inspectQuestion" rows="3" placeholder="Ask a question to inspect dense retrieval, lexical coverage and the final hybrid ranking…"></textarea>
+        <div style="display:flex;gap:6px;margin-top:8px">
+          <select id="inspectK" style="width:auto;flex-shrink:0">
+            <option value="3" selected>Top 3</option>
+            <option value="5">Top 5</option>
+            <option value="10">Top 10</option>
+          </select>
+          <button class="btn-s" id="inspectBtn" onclick="inspectDocuments()" style="flex:1">🔎 INSPECT RETRIEVAL</button>
+        </div>
+        <div id="inspectStatus" style="font-size:10px;color:var(--muted);margin-top:7px">Shows the ranking signals used before generation. No documents are changed.</div>
+      </div>
+      <div>
+        <div class="sec">Ranked Evidence</div>
+        <div id="inspectResults" class="results">
+          <div style="color:var(--muted);font-size:11px">Run an inspection to see retrieved passages and score components.</div>
         </div>
       </div>
     </div>
@@ -368,13 +400,14 @@ const DIM_COL = ['#00d9ff','#00d9ff','#00d9ff','#00d9ff','#b388ff','#b388ff','#b
 // ════════════════════════════════════════════════════════════
 let allItems = [], pcaPoints = [], hitIds = new Set(), queryPt = null;
 let hoverItem = null, pulse = 0, selAlgo = 'hnsw', searchResults = [];
+let readOnlyMode = true;
 
 // ════════════════════════════════════════════════════════════
 //  TABS
 // ════════════════════════════════════════════════════════════
 function switchTab(name) {
   document.querySelectorAll('.tab').forEach((t,i) => {
-    const names = ['search','docs','rag'];
+    const names = ['search','docs','inspect','rag'];
     t.classList.toggle('on', names[i] === name);
   });
   document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('on'));
@@ -594,7 +627,7 @@ function renderResults(results) {
       <div class="rfoot">
         <span class="rcat" style="background:${col}18;color:${col};border:1px solid ${col}44">${escapeHTML(String(r.category || "").toUpperCase())}</span>
         <span class="rdist">dist: ${r.distance.toFixed(5)}</span>
-        <button class="del" onclick="deleteItem(${r.id})">✕</button>
+        ${readOnlyMode ? '' : '<button class="del" onclick="deleteItem('+r.id+')">✕</button>'}
       </div>
     </div>`;
   }).join('');
@@ -647,6 +680,7 @@ async function loadHNSW() {
 }
 
 async function addVector() {
+  if (readOnlyMode) return;
   const meta=document.getElementById('addMeta').value.trim(),cat=document.getElementById('addCat').value;
   if(!meta)return;
   const emb=textToEmbedding(meta+' '+cat);
@@ -658,6 +692,7 @@ async function addVector() {
 }
 
 async function deleteItem(id) {
+  if (readOnlyMode) return;
   try {
     await fetch(`${API}/delete/${id}`,{method:'DELETE'});
     searchResults=searchResults.filter(r=>r.id!==id);hitIds.delete(id);
@@ -668,9 +703,21 @@ async function deleteItem(id) {
 // ════════════════════════════════════════════════════════════
 //  DOCUMENT MANAGEMENT
 // ════════════════════════════════════════════════════════════
+function applyReadOnlyMode() {
+  const badge=document.getElementById('readOnlyBadge');
+  if (badge) badge.style.display=readOnlyMode ? 'inline-flex' : 'none';
+  const demoInsert=document.getElementById('demoInsertSection');
+  const docInsert=document.getElementById('docInsertSection');
+  if (demoInsert) demoInsert.style.display=readOnlyMode ? 'none' : '';
+  if (docInsert) docInsert.style.display=readOnlyMode ? 'none' : '';
+  renderResults(searchResults);
+}
+
 async function checkOllamaStatus() {
   try {
     const r=await fetch(API+'/status'), d=await r.json();
+    readOnlyMode=!!d.readOnly;
+    applyReadOnlyMode();
     const badge=document.getElementById('ollamaBadge');
     const box=document.getElementById('ollamaStatus');
     if (d.ollamaAvailable) {
@@ -694,6 +741,7 @@ async function checkOllamaStatus() {
 }
 
 async function insertDocument() {
+  if (readOnlyMode) return;
   const title=document.getElementById('docTitle').value.trim();
   const text=document.getElementById('docText').value.trim();
   const btn=document.getElementById('insertDocBtn');
@@ -745,17 +793,68 @@ async function loadDocList() {
         <div class="dcard-preview">${escapeHTML(d.preview)}</div>
         <div class="dcard-foot">
           <span class="dcard-words">${d.words} words</span>
-          <button class="del" onclick="deleteDoc(${d.id})">✕</button>
+          ${readOnlyMode ? '' : '<button class="del" onclick="deleteDoc('+d.id+')">✕</button>'}
         </div>
       </div>`).join('');
   } catch(_) {}
 }
 
 async function deleteDoc(id) {
+  if (readOnlyMode) return;
   try {
     await fetch(`${API}/doc/delete/${id}`,{method:'DELETE'});
     loadDocList(); checkOllamaStatus();
   } catch(_) {}
+}
+
+// ════════════════════════════════════════════════════════════
+//  RETRIEVAL INSPECTOR
+// ════════════════════════════════════════════════════════════
+document.getElementById('inspectQuestion').addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&e.ctrlKey)inspectDocuments();
+});
+
+async function inspectDocuments() {
+  const question=document.getElementById('inspectQuestion').value.trim();
+  if(!question)return;
+  const k=parseInt(document.getElementById('inspectK').value,10);
+  const btn=document.getElementById('inspectBtn');
+  const status=document.getElementById('inspectStatus');
+  const results=document.getElementById('inspectResults');
+  btn.disabled=true; btn.textContent='Inspecting…';
+  status.textContent='Embedding query and scoring retrieved passages…';
+  results.innerHTML='<div style="color:var(--muted);font-size:11px">Searching…</div>';
+  try {
+    const response=await fetch(API+'/doc/inspect',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({question,k})
+    });
+    const data=await response.json();
+    if(!response.ok||data.error)throw new Error(data.error||'Inspection failed');
+    const contexts=data.contexts||[];
+    if(!contexts.length) {
+      results.innerHTML='<div style="color:var(--muted);font-size:11px">No evidence found in the indexed documents.</div>';
+      status.textContent='No retrieved passages. The answer endpoint will abstain rather than generate from outside knowledge.';
+      return;
+    }
+    results.innerHTML=contexts.map((ctx,i)=>`
+      <div class="inspect-card">
+        <div class="rrank">RANK ${i+1} · CHUNK #${Number(ctx.id)}</div>
+        <div class="inspect-card-title">${escapeHTML(ctx.title)}</div>
+        <div class="inspect-scores">
+          <div class="inspect-score"><div class="inspect-score-label">Semantic</div><div class="inspect-score-value">${Number(ctx.semanticScore).toFixed(3)}</div></div>
+          <div class="inspect-score"><div class="inspect-score-label">Lexical</div><div class="inspect-score-value">${Number(ctx.lexicalCoverage).toFixed(3)}</div></div>
+          <div class="inspect-score"><div class="inspect-score-label">Hybrid</div><div class="inspect-score-value">${Number(ctx.hybridScore).toFixed(3)}</div></div>
+        </div>
+        <div class="inspect-text">${escapeHTML(ctx.text)}</div>
+      </div>`).join('');
+    status.textContent=`Inspected ${contexts.length} passage(s). Hybrid = 0.78 × semantic + 0.22 × lexical coverage.`;
+  } catch(error) {
+    status.textContent=error.message||'Could not inspect retrieval.';
+    results.innerHTML='<div style="color:var(--red);font-size:11px">Inspection unavailable. Check Ollama and the document index.</div>';
+  } finally {
+    btn.disabled=false; btn.textContent='🔎 INSPECT RETRIEVAL';
+  }
 }
 
 // ════════════════════════════════════════════════════════════
@@ -883,6 +982,7 @@ function toggleCtx(i) {
 // ════════════════════════════════════════════════════════════
 resize(); drawFrame();
 loadItems().then(loadHNSW);
+applyReadOnlyMode();
 checkOllamaStatus();
 </script>
 </body>

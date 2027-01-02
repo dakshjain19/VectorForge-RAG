@@ -8,17 +8,17 @@ VectorForge-RAG is an educational C++ vector database and local retrieval-augmen
 
 1. **Ingestion:** document text is split into overlapping chunks; Ollama produces embedding vectors.
 2. **Indexing:** the document database stores chunks and indexes embeddings using HNSW. Small collections can use exact brute-force candidate generation.
-3. **Retrieval:** dense candidates are reranked using a weighted semantic and lexical signal. Title matches receive additional weight.
+3. **Retrieval:** dense candidates are reranked using a weighted semantic and lexical signal. Title matches receive additional weight. A read-only Inspector endpoint and UI expose the individual scores and ranked evidence.
 4. **Generation:** the retrieved passages are placed into a constrained prompt; the model is instructed to abstain if evidence is missing and cite passage numbers.
 5. **Serving:** a C++ HTTP server exposes vector and document routes; the browser UI calls those endpoints.
 6. **Persistence:** versioned binary snapshots use bounded reads and temporary-file replacement with a backup.
-7. **Operations:** Docker Compose runs the app and Ollama; CI runs compile/smoke, ANN and full RAG evaluation jobs.
+7. **Operations:** Docker Compose runs the app and Ollama; the API exposes Prometheus gauges, the public image defaults to read-only mode, and CI runs compile/smoke, ANN and RAG regression jobs.
 
 ## Honest measured evidence
 
-The supplied January 2, 2027 ANN CI artifact reports 768-dimensional Ollama embeddings and 100 queries per dataset. At 10,000 records, HNSW mean latency was 202.07 microseconds versus 8,202.18 microseconds for brute force, with Recall@10 of 36.20%. Recall falls from 83.50% at 1,000 records to 36.20% at 10,000; the speed/recall trade-off is the main current engineering challenge.
+The January 2, 2027 768D ANN CI benchmark uses 100 queries and deterministic templated technical text. The first graph configuration reached only 36.2% Recall@10 at 10K even when efSearch increased to 800. Adding HNSW neighbor-diversity selection raised measured Recall@10 to 100% at 10K with efSearch=100; mean query latency was 344.86 microseconds versus 4,691.32 microseconds for exact brute force (about 13.6× faster in that runner). The trade-off is a higher build time: 20.87 seconds at 10K. These are measurements of a generated corpus, not production throughput guarantees.
 
-The full 52-query RAG evaluation reports Hit Rate@3 100%, MRR@3 95.83%, Context Precision@3 33.33%, answer keyword coverage 60.26%, and mean generation latency 14.46 seconds. Each query has one labelled relevant title, so the one-positive Precision@3 ceiling is one third. Keyword coverage is not factual accuracy, and the dataset is curated rather than an independent benchmark.
+The latest full 52-query retrieval run reports Hit Rate@3 100%, MRR@3 95.83%, and Context Precision@3 33.33%. The latest Inspector-enabled 10-answer CI sample reports 73.33% answer keyword coverage and 18.34 seconds mean generation time. These sample metrics vary between runs and do not establish factual answer accuracy. Each retrieval query has one labelled relevant title, so the one-positive Precision@3 ceiling is one third. Keyword coverage is not factual accuracy, and the dataset is curated rather than an independent benchmark.
 
 The ANN text generator is deterministic and template-based (20 technical topics with repeated variants). It uses real model embeddings but should not be presented as a production corpus.
 
@@ -27,6 +27,7 @@ The ANN text generator is deterministic and template-based (20 technical topics 
 ### HNSW
 - Explain hierarchical layers, random level assignment, greedy descent, layer search and neighbor selection.
 - Explain the roles of M, efConstruction and efSearch.
+- Explain the neighbor-diversity heuristic and why reciprocal neighbor pruning must preserve graph connectivity.
 - Discuss approximate recall versus latency and memory.
 - Explain why the measured Recall@10 declines as N grows and how you would sweep efSearch and M.
 
@@ -52,7 +53,7 @@ The ANN text generator is deterministic and template-based (20 technical topics 
 ### Deployment
 - Explain why Compose uses a writable, localhost-bound test service while the public image defaults to read-only mode.
 - Explain the Ollama model download and cold-start trade-offs.
-- Discuss persistent volumes, health checks, logs, resource constraints and secret-free public deployment.
+- Discuss persistent volumes, root-owned-volume migration, the non-root runtime UID, health checks, Prometheus gauges, logs, resource constraints and secret-free public deployment.
 
 ## Strong answer to “What would you improve next?”
 
@@ -62,9 +63,10 @@ I would first address retrieval recall at scale. I would add an efSearch sweep a
 
 1. Open the live read-only demo and explain the architecture before clicking anything.
 2. Search the preloaded 16D vectors using brute force and HNSW; compare the algorithms.
-3. Show the document/RAG workflow using a local writable Docker Compose instance, not the public read-only service.
-4. Insert a short document, ask a question answered by that document, and inspect the returned source passages.
-5. Ask a question absent from the indexed content and demonstrate the intended abstention behavior.
-6. Close with the real CI benchmark table and explain the recall limitation honestly.
+3. On the public read-only app, use the Inspector tab to show semantic, lexical and hybrid ranking scores without changing stored data.
+4. Show the document/RAG workflow using a local writable Docker Compose instance.
+5. Insert a short document, inspect its retrieved passage, and ask a question answered by that document.
+6. Ask a question absent from the indexed content and demonstrate the intended abstention behavior.
+7. Close with the real CI benchmark table and explain the recall/build-time trade-off honestly.
 
 Do not claim that public-demo writes work, that the benchmark is production-representative, or that keyword coverage proves factual grounding.

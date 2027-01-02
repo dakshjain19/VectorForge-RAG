@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <tuple>
 #include <cstdlib>
+#include <cctype>
 #include <stdexcept>
 
 static const int DIMS = 16;   // demo vectors
@@ -179,7 +180,10 @@ class KDTree {
     int dims;
 
     void destroy(KDNode* n) {
-        if (!n) return; destroy(n->left); destroy(n->right); delete n;
+        if (!n) return;
+        destroy(n->left);
+        destroy(n->right);
+        delete n;
     }
 
     KDNode* ins(KDNode* n, const VectorItem& v, int d) {
@@ -254,9 +258,6 @@ class HNSW {
     std::mt19937 rng;
 
     int randLevel() {
-        // uniform_real_distribution may return exactly zero; log(0) is
-        // infinite and converting it to int is undefined. Keep the sample
-        // strictly positive while preserving the intended exponential law.
         std::uniform_real_distribution<float> u(0.0f, 1.0f);
         const float sample = std::max(u(rng), std::numeric_limits<float>::epsilon());
         return static_cast<int>(std::floor(-std::log(sample) * mL));
@@ -297,11 +298,42 @@ class HNSW {
         return res;
     }
 
-    std::vector<int> selectNbrs(std::vector<std::pair<float,int>>& cands, int maxM) {
-        std::vector<int> r;
-        for (int i = 0; i < std::min((int)cands.size(), maxM); i++)
-            r.push_back(cands[i].second);
-        return r;
+    // HNSW's diversity heuristic avoids filling a node's neighborhood
+    // with many near-duplicates from the same local direction. Candidates
+    // arrive sorted by distance from the query/node being connected.
+    std::vector<int> selectNbrs(
+        const std::vector<std::pair<float,int>>& cands, int maxM, DistFn dist)
+    {
+        std::vector<int> selected;
+        std::set<int> chosen;
+        selected.reserve(static_cast<size_t>(maxM));
+
+        for (const auto& candidate : cands) {
+            if (!G.count(candidate.second)) continue;
+            bool diverse = true;
+            for (int selectedId : selected) {
+                if (dist(G[candidate.second].item.emb, G[selectedId].item.emb) <
+                    candidate.first) {
+                    diverse = false;
+                    break;
+                }
+            }
+            if (diverse) {
+                selected.push_back(candidate.second);
+                chosen.insert(candidate.second);
+                if (static_cast<int>(selected.size()) == maxM) return selected;
+            }
+        }
+
+        // If the heuristic found too few diverse neighbors, fill the remaining
+        // slots with the closest unselected candidates to preserve degree.
+        for (const auto& candidate : cands) {
+            if (!G.count(candidate.second) || chosen.count(candidate.second)) continue;
+            selected.push_back(candidate.second);
+            chosen.insert(candidate.second);
+            if (static_cast<int>(selected.size()) == maxM) break;
+        }
+        return selected;
     }
 
 public:
@@ -326,7 +358,7 @@ public:
         for (int lc = std::min(topLayer, lvl); lc >= 0; lc--) {
             auto W   = searchLayer(item.emb, ep, ef_build, lc, dist);
             int maxM = (lc == 0) ? M0 : M;
-            auto sel = selectNbrs(W, maxM);
+            auto sel = selectNbrs(W, maxM, dist);
             G[id].nbrs[lc] = sel;
 
             for (int nid : sel) {
@@ -339,9 +371,7 @@ public:
                     for (int c : conn) if (G.count(c))
                         ds.push_back({dist(G[nid].item.emb, G[c].item.emb), c});
                     std::sort(ds.begin(), ds.end());
-                    conn.clear();
-                    for (int i = 0; i < maxM && i < (int)ds.size(); i++)
-                        conn.push_back(ds[i].second);
+                    conn = selectNbrs(ds, maxM, dist);
                 }
             }
             if (!W.empty()) ep = W[0].second;
@@ -451,32 +481,39 @@ class VectorDB {
     }
 
     void loadFromDisk() {
-        std::string source = dataFile;
-        std::error_code fileError;
-        if (!std::filesystem::exists(source, fileError) &&
-            std::filesystem::exists(dataFile + ".bak", fileError))
-            source = dataFile + ".bak";
-        std::ifstream in(source, std::ios::binary);
-        if (!in) return;
-        uint32_t magic = 0; uint64_t count = 0;
-        if (!persistence::readPod(in, magic) || magic != persistence::VECTOR_MAGIC ||
-            !persistence::readPod(in, count) || count > 1000000) return;
-        std::vector<VectorItem> loaded;
-        for (uint64_t i = 0; i < count; ++i) {
-            int32_t id = 0; VectorItem v{};
-            if (!persistence::readPod(in, id) ||
-                !persistence::readString(in, v.metadata) ||
-                !persistence::readString(in, v.category) ||
-                !persistence::readVector(in, v.emb) ||
-                static_cast<int>(v.emb.size()) != dims) return;
-            v.id = id;
-            loaded.push_back(std::move(v));
+        // Try the primary snapshot first, then its last known-good backup.
+        // Parse into a temporary collection so a corrupt primary cannot leave
+        // partially restored records in the live indexes.
+        const std::vector<std::string> candidates{dataFile, dataFile + ".bak"};
+        for (const auto& source : candidates) {
+            std::ifstream in(source, std::ios::binary);
+            if (!in) continue;
+            uint32_t magic = 0; uint64_t count = 0;
+            if (!persistence::readPod(in, magic) || magic != persistence::VECTOR_MAGIC ||
+                !persistence::readPod(in, count) || count > 1000000) continue;
+            std::vector<VectorItem> loaded;
+            bool valid = true;
+            for (uint64_t i = 0; i < count; ++i) {
+                int32_t id = 0; VectorItem v{};
+                if (!persistence::readPod(in, id) ||
+                    !persistence::readString(in, v.metadata) ||
+                    !persistence::readString(in, v.category) ||
+                    !persistence::readVector(in, v.emb) ||
+                    static_cast<int>(v.emb.size()) != dims) {
+                    valid = false;
+                    break;
+                }
+                v.id = id;
+                loaded.push_back(std::move(v));
+            }
+            if (!valid) continue;
+            for (const auto& v : loaded) {
+                store[v.id] = v; bf.insert(v); kdt.insert(v); hnsw.insert(v, cosine);
+                nextId = std::max(nextId, v.id + 1);
+            }
+            loadedFromDisk = true;
+            return;
         }
-        for (const auto& v : loaded) {
-            store[v.id] = v; bf.insert(v); kdt.insert(v); hnsw.insert(v, cosine);
-            nextId = std::max(nextId, v.id + 1);
-        }
-        loadedFromDisk = true;
     }
     BruteForce bf;
     KDTree     kdt;
@@ -584,14 +621,26 @@ public:
 // =====================================================================
 
 std::string jS(const std::string& s) {
+    static const char* hex = "0123456789abcdef";
     std::string o = "\"";
-    for (char c : s) {
-        if      (c == '"')  o += "\\\"";
-        else if (c == '\\') o += "\\\\";
-        else if (c == '\n') o += "\\n";
-        else if (c == '\r') o += "\\r";
-        else if (c == '\t') o += "\\t";
-        else                o += c;
+    for (unsigned char ch : s) {
+        switch (ch) {
+            case '"':  o += "\\\""; break;
+            case '\\': o += "\\\\"; break;
+            case '\b': o += "\\b"; break;
+            case '\f': o += "\\f"; break;
+            case '\n': o += "\\n"; break;
+            case '\r': o += "\\r"; break;
+            case '\t': o += "\\t"; break;
+            default:
+                if (ch < 0x20) {
+                    o += "\\u00";
+                    o += hex[(ch >> 4) & 0x0f];
+                    o += hex[ch & 0x0f];
+                } else {
+                    o += static_cast<char>(ch);
+                }
+        }
     }
     return o + '"';
 }
@@ -613,7 +662,7 @@ std::vector<float> parseVec(const std::string& s) {
     return v;
 }
 
-// Extract a JSON string field value (handles basic escape sequences)
+// Extract a JSON string field value, including standard escapes and UTF-16 escapes.
 std::string extractStr(const std::string& body, const std::string& key) {
     size_t p = body.find('"' + key + '"');
     if (p == std::string::npos) return "";
@@ -622,22 +671,77 @@ std::string extractStr(const std::string& body, const std::string& key) {
     if (p >= body.size() || body[p] != '"') return "";
     p++;
     std::string result;
+    auto hexDigit = [](char ch) -> int {
+        if (ch >= '0' && ch <= '9') return ch - '0';
+        if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+        if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+        return -1;
+    };
+    auto appendUtf8 = [&](unsigned int code) {
+        if (code <= 0x7f) result += static_cast<char>(code);
+        else if (code <= 0x7ff) {
+            result += static_cast<char>(0xc0 | (code >> 6));
+            result += static_cast<char>(0x80 | (code & 0x3f));
+        } else if (code <= 0xffff) {
+            result += static_cast<char>(0xe0 | (code >> 12));
+            result += static_cast<char>(0x80 | ((code >> 6) & 0x3f));
+            result += static_cast<char>(0x80 | (code & 0x3f));
+        } else {
+            result += static_cast<char>(0xf0 | (code >> 18));
+            result += static_cast<char>(0x80 | ((code >> 12) & 0x3f));
+            result += static_cast<char>(0x80 | ((code >> 6) & 0x3f));
+            result += static_cast<char>(0x80 | (code & 0x3f));
+        }
+    };
     while (p < body.size()) {
         if (body[p] == '"') break;
         if (body[p] == '\\' && p + 1 < body.size()) {
-            p++;
+            ++p;
             switch (body[p]) {
-                case '"':  result += '"';  break;
+                case '"':  result += '"'; break;
                 case '\\': result += '\\'; break;
+                case '/':  result += '/'; break;
+                case 'b':  result += '\b'; break;
+                case 'f':  result += '\f'; break;
                 case 'n':  result += '\n'; break;
                 case 'r':  result += '\r'; break;
                 case 't':  result += '\t'; break;
-                default:   result += body[p]; break;
+                case 'u': {
+                    if (p + 4 >= body.size()) return "";
+                    unsigned int code = 0;
+                    for (int i = 1; i <= 4; ++i) {
+                        int digit = hexDigit(body[p + i]);
+                        if (digit < 0) return "";
+                        code = (code << 4) | static_cast<unsigned int>(digit);
+                    }
+                    p += 4;
+                    if (code >= 0xd800 && code <= 0xdbff &&
+                        p + 6 < body.size() && body[p + 1] == '\\' && body[p + 2] == 'u') {
+                        unsigned int low = 0;
+                        bool validLow = true;
+                        for (int i = 3; i <= 6; ++i) {
+                            int digit = hexDigit(body[p + i]);
+                            if (digit < 0) { validLow = false; break; }
+                            low = (low << 4) | static_cast<unsigned int>(digit);
+                        }
+                        if (validLow && low >= 0xdc00 && low <= 0xdfff) {
+                            code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
+                            p += 6;
+                        } else {
+                            code = 0xfffd;
+                        }
+                    } else if (code >= 0xdc00 && code <= 0xdfff) {
+                        code = 0xfffd;
+                    }
+                    appendUtf8(code);
+                    break;
+                }
+                default: return "";
             }
         } else {
             result += body[p];
         }
-        p++;
+        ++p;
     }
     return result;
 }
@@ -720,8 +824,8 @@ class OllamaClient {
     std::string esc(const std::string& s) {
         std::string o;
         for (char c : s) {
-            if      (c == '"')  o += "\\\"";
-            else if (c == '\\') o += "\\\\";
+            if      (c == '"')  o += "\"";
+            else if (c == '\\') o += "\\";
             else if (c == '\n') o += "\\n";
             else if (c == '\r') o += "\\r";
             else if (c == '\t') o += "\\t";
@@ -783,13 +887,51 @@ public:
         cli.set_read_timeout(180, 0);   // LLMs can be slow
         std::string body = "{\"model\":\"" + genModel + "\","
                            "\"prompt\":\"" + esc(prompt) + "\","
-                           "\"stream\":false}";
+                           "\"stream\":false,"
+                           "\"options\":{\"temperature\":0.1,\"top_p\":0.9,\"num_predict\":512}}";
         auto res = cli.Post("/api/generate", body, "application/json");
         if (!res || res->status != 200)
             return "ERROR: Ollama unavailable. Run: ollama serve";
         return parseResponse(res->body);
     }
 };
+
+// Lightweight lexical signal used to rerank the dense candidate pool.
+// This is deliberately dependency-free; dense similarity remains the primary signal.
+std::vector<std::string> retrievalTokens(const std::string& text) {
+    static const std::set<std::string> stop = {
+        "the","and","for","that","with","from","this","what","which","when",
+        "where","does","how","why","can","should","into","are","was","were",
+        "use","using","has","have","its","their","your","about","than","then"
+    };
+    std::vector<std::string> tokens;
+    std::string token;
+    auto flush = [&]() {
+        if (token.size() > 2 && !stop.count(token)) tokens.push_back(token);
+        token.clear();
+    };
+    for (unsigned char ch : text) {
+        if (std::isalnum(ch)) token.push_back(static_cast<char>(std::tolower(ch)));
+        else flush();
+    }
+    flush();
+    return tokens;
+}
+
+float lexicalCoverage(const std::vector<std::string>& queryTokens,
+                      const std::string& title, const std::string& text) {
+    if (queryTokens.empty()) return 0.0f;
+    const auto titleTokens = retrievalTokens(title);
+    const auto bodyTokens = retrievalTokens(text);
+    std::set<std::string> titleSet(titleTokens.begin(), titleTokens.end());
+    std::set<std::string> bodySet(bodyTokens.begin(), bodyTokens.end());
+    float matched = 0.0f;
+    for (const auto& token : queryTokens) {
+        if (titleSet.count(token)) matched += 1.5f;
+        else if (bodySet.count(token)) matched += 1.0f;
+    }
+    return std::min(1.0f, matched / (1.5f * queryTokens.size()));
+}
 
 // =====================================================================
 //  DOCUMENT DATABASE  — HNSW over real Ollama embeddings
@@ -800,6 +942,14 @@ struct DocItem {
     std::string title;
     std::string text;
     std::vector<float> emb;
+};
+
+struct DocSearchHit {
+    DocItem item;
+    float semanticScore = 0.0f;
+    float lexicalCoverage = 0.0f;
+    float hybridScore = 0.0f;
+    float distance = 1.0f;
 };
 
 class DocumentDB {
@@ -831,31 +981,46 @@ class DocumentDB {
     }
 
     void loadFromDisk() {
-        std::ifstream in(dataFile, std::ios::binary);
-        if (!in) return;
-        uint32_t magic = 0; uint64_t count = 0;
-        if (!persistence::readPod(in, magic) || magic != persistence::DOC_MAGIC ||
-            !persistence::readPod(in, count) || count > 1000000) return;
-        std::vector<DocItem> loaded;
-        int loadedDims = 0;
-        for (uint64_t i = 0; i < count; ++i) {
-            int32_t id = 0; DocItem doc{};
-            if (!persistence::readPod(in, id) ||
-                !persistence::readString(in, doc.title) ||
-                !persistence::readString(in, doc.text) ||
-                !persistence::readVector(in, doc.emb)) return;
-            if (loadedDims == 0) loadedDims = static_cast<int>(doc.emb.size());
-            if (static_cast<int>(doc.emb.size()) != loadedDims) return;
-            doc.id = id; loaded.push_back(std::move(doc));
+        // Parse a complete snapshot before publishing it; if the primary is
+        // missing or corrupt, try the last known-good backup.
+        const std::vector<std::string> candidates{dataFile, dataFile + ".bak"};
+        for (const auto& source : candidates) {
+            std::ifstream in(source, std::ios::binary);
+            if (!in) continue;
+            uint32_t magic = 0; uint64_t count = 0;
+            if (!persistence::readPod(in, magic) || magic != persistence::DOC_MAGIC ||
+                !persistence::readPod(in, count) || count > 1000000) continue;
+            std::vector<DocItem> loaded;
+            int loadedDims = 0;
+            bool valid = true;
+            for (uint64_t i = 0; i < count; ++i) {
+                int32_t id = 0; DocItem doc{};
+                if (!persistence::readPod(in, id) ||
+                    !persistence::readString(in, doc.title) ||
+                    !persistence::readString(in, doc.text) ||
+                    !persistence::readVector(in, doc.emb)) {
+                    valid = false;
+                    break;
+                }
+                if (loadedDims == 0) loadedDims = static_cast<int>(doc.emb.size());
+                if (static_cast<int>(doc.emb.size()) != loadedDims) {
+                    valid = false;
+                    break;
+                }
+                doc.id = id;
+                loaded.push_back(std::move(doc));
+            }
+            if (!valid) continue;
+            dims = loadedDims;
+            for (const auto& doc : loaded) {
+                store[doc.id] = doc;
+                VectorItem vi{doc.id, doc.title, "doc", doc.emb};
+                hnsw.insert(vi, cosine); bf.insert(vi);
+                nextId = std::max(nextId, doc.id + 1);
+            }
+            loadedFromDisk = true;
+            return;
         }
-        dims = loadedDims;
-        for (const auto& doc : loaded) {
-            store[doc.id] = doc;
-            VectorItem vi{doc.id, doc.title, "doc", doc.emb};
-            hnsw.insert(vi, cosine); bf.insert(vi);
-            nextId = std::max(nextId, doc.id + 1);
-        }
-        loadedFromDisk = true;
     }
     HNSW       hnsw;
     BruteForce bf;       // brute force fallback for small sets
@@ -895,19 +1060,48 @@ public:
         return ids;
     }
 
-    // Semantic search — returns top-k most similar chunks
-    std::vector<std::pair<float, DocItem>> search(
-        const std::vector<float>& q, int k, float max_dist = 0.7f)
+    // Hybrid retrieval: retrieve a wider dense candidate pool, then rerank it
+    // using cosine similarity plus title/body lexical coverage. The detailed
+    // form powers the read-only Inspector API; search() preserves the legacy
+    // pair<distance, DocItem> response used by existing callers.
+    std::vector<DocSearchHit> inspect(
+        const std::vector<float>& q, int k, const std::string& queryText)
     {
         std::lock_guard<std::mutex> lk(mu);
         if (store.empty() || q.size() != static_cast<size_t>(dims) ||
             !std::all_of(q.begin(), q.end(), [](float x){ return std::isfinite(x); })) return {};
-        auto raw = (store.size() < 10)
-                   ? bf.knn(q, k, cosine)
-                   : hnsw.knn(q, k, 50, cosine);
+
+        const int candidateCount = std::min<int>(static_cast<int>(store.size()),
+                                                  std::max(80, k * 20));
+        // Exact search is affordable for small corpora; HNSW is used at scale.
+        auto raw = (store.size() <= 256)
+                   ? bf.knn(q, candidateCount, cosine)
+                   : hnsw.knn(q, candidateCount, std::max(200, candidateCount * 2), cosine);
+
+        const auto queryTokens = retrievalTokens(queryText);
+        std::vector<DocSearchHit> ranked;
+        ranked.reserve(raw.size());
+        for (const auto& [denseDistance, id] : raw) {
+            auto it = store.find(id);
+            if (it == store.end()) continue;
+            const float semantic = std::clamp(1.0f - denseDistance, 0.0f, 1.0f);
+            const float lexical = lexicalCoverage(queryTokens, it->second.title, it->second.text);
+            const float score = 0.78f * semantic + 0.22f * lexical;
+            ranked.push_back({it->second, semantic, lexical, score, 1.0f - score});
+        }
+        std::sort(ranked.begin(), ranked.end(),
+                  [](const auto& a, const auto& b){ return a.hybridScore > b.hybridScore; });
+        if (static_cast<int>(ranked.size()) > k) ranked.resize(k);
+        return ranked;
+    }
+
+    std::vector<std::pair<float, DocItem>> search(
+        const std::vector<float>& q, int k, const std::string& queryText)
+    {
+        const auto detailed = inspect(q, k, queryText);
         std::vector<std::pair<float, DocItem>> out;
-        for (auto& [d, id] : raw)
-            if (store.count(id) && d <= max_dist) out.push_back({d, store[id]});
+        out.reserve(detailed.size());
+        for (const auto& hit : detailed) out.push_back({hit.distance, hit.item});
         return out;
     }
 
@@ -1015,9 +1209,10 @@ OllamaClient ollama(ollamaHost, 11434);
                             << "  gen model: "   << ollama.genModel << std::endl;
 
     httplib::Server svr;
-    // Bound untrusted request bodies before parsing or embedding. The UI's
-    // normal document workflow remains far below this 1 MiB ceiling.
     svr.set_payload_max_length(1024 * 1024);
+    svr.set_read_timeout(30, 0);
+    // LLM generation can be slow on CPU-only hosts.
+    svr.set_write_timeout(180, 0);
 
     const char* publicDemoEnv = std::getenv("PUBLIC_DEMO");
     const bool publicDemo = publicDemoEnv && std::string(publicDemoEnv) == "true";
@@ -1025,8 +1220,16 @@ OllamaClient ollama(ollamaHost, 11434);
     // Public demo is read-only: block every state-changing HTTP method.
     // This is enforced server-side, not merely by hiding UI controls.
     svr.set_pre_routing_handler([publicDemo](const httplib::Request& req, httplib::Response& res) {
-        if (publicDemo && (req.method == "POST" || req.method == "PUT" ||
-                           req.method == "PATCH" || req.method == "DELETE")) {
+        // These POST routes are read-only queries. Keep them available in the
+        // public demo while blocking every state-changing method and POST route.
+        const bool readOnlyPost =
+            req.method == "POST" &&
+            (req.path == "/doc/search" || req.path == "/doc/ask" ||
+             req.path == "/doc/inspect");
+        const bool mutationMethod =
+            req.method == "PUT" || req.method == "PATCH" || req.method == "DELETE" ||
+            (req.method == "POST" && !readOnlyPost);
+        if (publicDemo && mutationMethod) {
             res.status = 403;
             res.set_content("{\"error\":\"This public demo is read-only.\"}", "application/json");
             return httplib::Server::HandlerResponse::Handled;
@@ -1147,11 +1350,13 @@ OllamaClient ollama(ollamaHost, 11434);
         ss << "{\"topLayer\":" << gi.topLayer << ",\"nodeCount\":" << gi.nodeCount
            << ",\"nodesPerLayer\":[";
         for (size_t i = 0; i < gi.nodesPerLayer.size(); i++) {
-            if (i) ss << ','; ss << gi.nodesPerLayer[i];
+            if (i) ss << ',';
+            ss << gi.nodesPerLayer[i];
         }
         ss << "],\"edgesPerLayer\":[";
         for (size_t i = 0; i < gi.edgesPerLayer.size(); i++) {
-            if (i) ss << ','; ss << gi.edgesPerLayer[i];
+            if (i) ss << ',';
+            ss << gi.edgesPerLayer[i];
         }
         ss << "],\"nodes\":[";
         for (size_t i = 0; i < gi.nodes.size(); i++) {
@@ -1246,6 +1451,42 @@ OllamaClient ollama(ollamaHost, 11434);
         res.set_content(ss.str(), "application/json");
     });
 
+    // POST /doc/inspect {"question":"...","k":3}
+    // Read-only diagnostic endpoint: exposes the hybrid retrieval score components.
+    svr.Post("/doc/inspect", [&](const httplib::Request& req, httplib::Response& res) {
+        cors(res);
+        auto question = extractStr(req.body, "question");
+        int k = std::clamp(extractInt(req.body, "k", 3), 1, 20);
+        if (question.empty()) {
+            res.status = 400;
+            res.set_content("{\"error\":\"need question\"}", "application/json");
+            return;
+        }
+
+        auto qEmb = ollama.embed(question);
+        if (qEmb.empty()) {
+            res.status = 503;
+            res.set_content("{\"error\":\"Ollama unavailable\"}", "application/json");
+            return;
+        }
+
+        const auto hits = docDB.inspect(qEmb, k, question);
+        std::ostringstream ss;
+        ss << "{\"contexts\":[";
+        for (size_t i = 0; i < hits.size(); ++i) {
+            if (i) ss << ',';
+            ss << "{\"id\":" << hits[i].item.id
+               << ",\"title\":" << jS(hits[i].item.title)
+               << ",\"text\":" << jS(hits[i].item.text)
+               << ",\"semanticScore\":" << std::fixed << std::setprecision(4) << hits[i].semanticScore
+               << ",\"lexicalCoverage\":" << hits[i].lexicalCoverage
+               << ",\"hybridScore\":" << hits[i].hybridScore
+               << ",\"distance\":" << hits[i].distance << '}';
+        }
+        ss << "]}";
+        res.set_content(ss.str(), "application/json");
+    });
+
     // POST /doc/search {"question":"...","k":3}
     // Fast retrieval for the UI visualizer
     svr.Post("/doc/search", [&](const httplib::Request& req, httplib::Response& res) {
@@ -1261,7 +1502,7 @@ OllamaClient ollama(ollamaHost, 11434);
             res.set_content("{\"error\":\"Ollama unavailable\"}", "application/json"); return;
         }
 
-        auto hits = docDB.search(qEmb, k);
+        auto hits = docDB.search(qEmb, k, question);
 
         std::ostringstream ss;
         ss << "{\"contexts\":[";
@@ -1280,7 +1521,7 @@ OllamaClient ollama(ollamaHost, 11434);
     svr.Post("/doc/ask", [&](const httplib::Request& req, httplib::Response& res) {
         cors(res);
         auto question = extractStr(req.body, "question");
-        int  k        = extractInt(req.body, "k", 3);
+        int  k        = std::clamp(extractInt(req.body, "k", 3), 1, 20);
         if (question.empty()) {
             res.set_content("{\"error\":\"need question\"}", "application/json"); return;
         }
@@ -1292,7 +1533,18 @@ OllamaClient ollama(ollamaHost, 11434);
         }
 
         // Step 2: retrieve top-k relevant chunks
-        auto hits = docDB.search(qEmb, k);
+        auto hits = docDB.search(qEmb, k, question);
+
+        // No evidence means no generation call: return the documented abstention
+        // while preserving the existing response schema.
+        if (hits.empty()) {
+            std::ostringstream empty;
+            empty << "{\"answer\":" << jS("I could not find that information in the indexed documents.")
+                  << ",\"model\":" << jS(ollama.genModel)
+                  << ",\"contexts\":[],\"docCount\":" << docDB.size() << '}';
+            res.set_content(empty.str(), "application/json");
+            return;
+        }
 
         // Step 3: build prompt
         std::ostringstream ctx;
@@ -1301,14 +1553,17 @@ OllamaClient ollama(ollamaHost, 11434);
                 << hits[i].second.text << "\n\n";
         }
         std::string prompt =
-            "You are a helpful assistant. Answer the user's question directly. "
-            "Use the provided context if it contains relevant information. "
-            "If it doesn't, just use your own general knowledge. "
-            "IMPORTANT: Do NOT mention the 'context', 'provided text', or say things like 'the context doesn't mention'. "
-            "Just answer the question naturally.\n\n"
-            "Context:\n" + ctx.str() +
+            "You are a precise retrieval-grounded assistant. Answer using ONLY facts "
+            "supported by the supplied passages. Do not use outside knowledge to fill "
+            "gaps and do not invent names, numbers, steps, or API behavior. "
+            "If the passages do not contain enough evidence, say exactly: "
+            "I could not find that information in the indexed documents. "
+            "Be concise but complete. Explain the relevant mechanism in clear steps "
+            "when the question asks how something works. Cite supporting passage "
+            "numbers inline like [1] or [2].\n\n"
+            "Retrieved passages:\n" + ctx.str() +
             "Question: " + question + "\n\n"
-            "Answer:";
+            "Evidence-based answer:";
 
         // Step 4: generate answer
         auto answer = ollama.generate(prompt);
@@ -1329,6 +1584,20 @@ OllamaClient ollama(ollamaHost, 11434);
         res.set_content(ss.str(), "application/json");
     });
 
+    // Liveness probe: this process is running even if Ollama is temporarily down.
+    svr.Get("/healthz", [&](const httplib::Request&, httplib::Response& res) {
+        cors(res);
+        res.set_content("{\"status\":\"ok\"}", "application/json");
+    });
+
+    // Readiness probe: require the Ollama service before accepting RAG traffic.
+    svr.Get("/readyz", [&](const httplib::Request&, httplib::Response& res) {
+        cors(res);
+        const bool up = ollama.isAvailable();
+        if (!up) res.status = 503;
+        res.set_content("{\"ready\":" + std::string(up ? "true" : "false") + "}", "application/json");
+    });
+
     // GET /status
     svr.Get("/status", [&](const httplib::Request&, httplib::Response& res) {
         cors(res);
@@ -1339,6 +1608,7 @@ OllamaClient ollama(ollamaHost, 11434);
            << ",\"genModel\":"         << jS(ollama.genModel)
            << ",\"docCount\":"         << docDB.size()
            << ",\"docDims\":"          << docDB.getDims()
+           << ",\"readOnly\":"         << (publicDemo ? "true" : "false")
            << ",\"demoDims\":"         << DIMS
            << ",\"demoCount\":"        << db.size() << '}';
         res.set_content(ss.str(), "application/json");
@@ -1352,6 +1622,29 @@ OllamaClient ollama(ollamaHost, 11434);
            << ",\"algorithms\":[\"bruteforce\",\"kdtree\",\"hnsw\"]"
            << ",\"metrics\":[\"euclidean\",\"cosine\",\"manhattan\"]}";
         res.set_content(ss.str(), "application/json");
+    });
+
+    // GET /metrics — lightweight Prometheus text exposition for scraping.
+    svr.Get("/metrics", [&](const httplib::Request&, httplib::Response& res) {
+        cors(res);
+        const bool ollamaUp = ollama.isAvailable();
+        std::ostringstream ss;
+        ss << "# HELP vectorforge_demo_vectors Current number of demo vectors.\n"
+           << "# TYPE vectorforge_demo_vectors gauge\n"
+           << "vectorforge_demo_vectors " << db.size() << "\n"
+           << "# HELP vectorforge_document_chunks Current number of indexed document chunks.\n"
+           << "# TYPE vectorforge_document_chunks gauge\n"
+           << "vectorforge_document_chunks " << docDB.size() << "\n"
+           << "# HELP vectorforge_document_embedding_dimensions Document index embedding dimension.\n"
+           << "# TYPE vectorforge_document_embedding_dimensions gauge\n"
+           << "vectorforge_document_embedding_dimensions " << docDB.getDims() << "\n"
+           << "# HELP vectorforge_ollama_available Whether Ollama is reachable.\n"
+           << "# TYPE vectorforge_ollama_available gauge\n"
+           << "vectorforge_ollama_available " << (ollamaUp ? 1 : 0) << "\n"
+           << "# HELP vectorforge_read_only Whether public-demo write protection is enabled.\n"
+           << "# TYPE vectorforge_read_only gauge\n"
+           << "vectorforge_read_only " << (publicDemo ? 1 : 0) << "\n";
+        res.set_content(ss.str(), "text/plain; version=0.0.4; charset=utf-8");
     });
 
     // Serve index.html

@@ -30,7 +30,9 @@ static EmbeddingCorpus loadCorpus(const std::string& path) {
             std::vector<float> vector(dimensions);
             input.read(reinterpret_cast<char*>(vector.data()),
                        static_cast<std::streamsize>(dimensions * sizeof(float)));
-            if (!input) throw std::runtime_error("Embedding corpus is truncated");
+            if (!input || !std::all_of(vector.begin(), vector.end(),
+                                      [](float value) { return std::isfinite(value); }))
+                throw std::runtime_error("Embedding corpus is truncated or contains non-finite values");
             destination.push_back(std::move(vector));
         }
     };
@@ -44,6 +46,14 @@ static double mean(const std::vector<double>& values) {
     return std::accumulate(values.begin(), values.end(), 0.0) / values.size();
 }
 
+static double percentile(std::vector<double> values, double p) {
+    if (values.empty()) return 0.0;
+    std::sort(values.begin(), values.end());
+    const size_t index = static_cast<size_t>(
+        std::ceil(p * static_cast<double>(values.size())) - 1.0);
+    return values[std::min(index, values.size() - 1)];
+}
+
 int main(int argc, char** argv) {
     if (argc != 2) {
         std::cerr << "Usage: ann-benchmark <ollama-embedding-corpus.bin>\n";
@@ -55,73 +65,81 @@ int main(int argc, char** argv) {
         constexpr int K = 10;
         constexpr int QUERY_COUNT = 100;
         const std::vector<int> sizes = {1000, 5000, 10000};
+        const std::vector<int> mValues = {8, 16, 24};
+        const std::vector<int> efConstructionValues = {100, 200, 400};
+        const std::vector<int> efSearchValues = {50, 100, 200, 400, 800};
         if (static_cast<int>(corpus.queries.size()) < QUERY_COUNT)
             throw std::runtime_error("At least 100 query embeddings are required");
 
-        std::cout << "dataset_size,dimensions,build_ms,queries,k,hnsw_recall_at_10,"
-                     "bruteforce_avg_us,kdtree_cosine_avg_us,hnsw_avg_us\n";
+        std::cout << "dataset_size,dimensions,m,ef_construction,hnsw_build_ms,"
+                     "queries,k,ef_search,hnsw_recall_at_10,bruteforce_avg_us,"
+                     "hnsw_avg_us,hnsw_p50_us,hnsw_p95_us\n";
 
         for (int n : sizes) {
             BruteForce brute;
-            KDTree kd(corpus.dimensions);
-            HNSW hnsw(16, 200);
-            std::vector<VectorItem> items;
-            items.reserve(n);
-
-            auto buildStart = std::chrono::steady_clock::now();
             for (int i = 0; i < n; ++i) {
                 VectorItem item{i + 1, "ollama-embedding", "text-corpus",
                                 corpus.documents[static_cast<size_t>(i)]};
-                items.push_back(item);
                 brute.insert(item);
-                kd.insert(item);
-                hnsw.insert(item, cosine);
             }
-            const double buildMs = std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - buildStart).count();
 
-            std::vector<double> bfTimes, kdTimes, hnswTimes;
-            int relevantFound = 0;
+            std::vector<std::vector<std::pair<float, int>>> exactResults;
+            std::vector<double> bruteTimes;
+            exactResults.reserve(QUERY_COUNT);
             for (int qi = 0; qi < QUERY_COUNT; ++qi) {
                 const auto& q = corpus.queries[static_cast<size_t>(qi)];
-                auto timed = [](auto&& fn, std::vector<std::pair<float,int>>& out) {
-                    const auto start = std::chrono::steady_clock::now();
-                    out = fn();
-                    return std::chrono::duration<double, std::micro>(
-                        std::chrono::steady_clock::now() - start).count();
-                };
+                const auto start = std::chrono::steady_clock::now();
+                auto exact = brute.knn(q, K, cosine);
+                bruteTimes.push_back(std::chrono::duration<double, std::micro>(
+                    std::chrono::steady_clock::now() - start).count());
+                exactResults.push_back(std::move(exact));
+            }
 
-                std::vector<std::pair<float,int>> exact, kdResult, ann;
-                bfTimes.push_back(timed([&]{ return brute.knn(q, K, cosine); }, exact));
-                kdTimes.push_back(timed([&]{ return kd.knn(q, K, cosine, false); }, kdResult));
-                hnswTimes.push_back(timed([&]{ return hnsw.knn(q, K, 50, cosine); }, ann));
+            // Sweep graph degree and construction effort separately from query
+            // effort so the recall/build-time trade-off is visible.
+            for (int m : mValues) {
+                for (int efConstruction : efConstructionValues) {
+                    HNSW hnsw(m, efConstruction);
+                    const auto buildStart = std::chrono::steady_clock::now();
+                    for (int i = 0; i < n; ++i) {
+                        VectorItem item{i + 1, "ollama-embedding", "text-corpus",
+                                        corpus.documents[static_cast<size_t>(i)]};
+                        hnsw.insert(item, cosine);
+                    }
+                    const double hnswBuildMs = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - buildStart).count();
 
-                std::set<int> exactIds;
-                for (const auto& hit : exact) exactIds.insert(hit.second);
-                for (const auto& hit : ann)
-                    if (exactIds.count(hit.second)) ++relevantFound;
+                    for (int efSearch : efSearchValues) {
+                        std::vector<double> annTimes;
+                        int relevantFound = 0;
+                        for (int qi = 0; qi < QUERY_COUNT; ++qi) {
+                            const auto& q = corpus.queries[static_cast<size_t>(qi)];
+                            const auto start = std::chrono::steady_clock::now();
+                            auto ann = hnsw.knn(q, K, efSearch, cosine);
+                            annTimes.push_back(std::chrono::duration<double, std::micro>(
+                                std::chrono::steady_clock::now() - start).count());
 
-                if (kdResult.size() != exact.size()) {
-                    std::cerr << "KD-Tree returned a different result count at N=" << n << "\n";
-                    return 2;
-                }
-                for (size_t i = 0; i < exact.size(); ++i) {
-                    if (exact[i].second != kdResult[i].second ||
-                        std::abs(exact[i].first - kdResult[i].first) > 1e-5f) {
-                        std::cerr << "KD-Tree cosine exactness mismatch at N=" << n << "\n";
-                        return 3;
+                            std::set<int> exactIds;
+                            for (const auto& hit : exactResults[static_cast<size_t>(qi)])
+                                exactIds.insert(hit.second);
+                            for (const auto& hit : ann)
+                                if (exactIds.count(hit.second)) ++relevantFound;
+                        }
+
+                        const double recall = static_cast<double>(relevantFound) /
+                                              (QUERY_COUNT * K);
+                        std::cout << n << ',' << corpus.dimensions << ','
+                                  << m << ',' << efConstruction << ','
+                                  << std::fixed << std::setprecision(2) << hnswBuildMs
+                                  << ',' << QUERY_COUNT << ',' << K << ',' << efSearch << ','
+                                  << std::setprecision(4) << recall << ','
+                                  << std::setprecision(2) << mean(bruteTimes) << ','
+                                  << mean(annTimes) << ','
+                                  << percentile(annTimes, 0.50) << ','
+                                  << percentile(annTimes, 0.95) << '\n';
                     }
                 }
             }
-
-            const double recall = static_cast<double>(relevantFound) /
-                                  (QUERY_COUNT * K);
-            std::cout << n << ',' << corpus.dimensions << ','
-                      << std::fixed << std::setprecision(2) << buildMs
-                      << ',' << QUERY_COUNT << ',' << K << ','
-                      << std::setprecision(4) << recall << ','
-                      << std::setprecision(2) << mean(bfTimes) << ','
-                      << mean(kdTimes) << ',' << mean(hnswTimes) << '\n';
         }
     } catch (const std::exception& error) {
         std::cerr << "ANN benchmark failed: " << error.what() << '\n';

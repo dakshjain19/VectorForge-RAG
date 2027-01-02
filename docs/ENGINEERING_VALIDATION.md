@@ -13,13 +13,42 @@ This document records reproducible evidence and engineering caveats for the curr
 
 The January 2, 2027 workflow generated 10,000 document vectors and 100 query vectors using Ollama `nomic-embed-text`. The source texts are deterministic templated technical records, not a production document corpus. The configured output dimension was 768.
 
-| N | Dimensions | Build (ms) | Queries | K | HNSW Recall@10 | Brute force mean (µs) | KD-tree traversal mean (µs) | HNSW mean (µs) |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1,000 | 768 | 860.43 | 100 | 10 | 0.8350 | 634.38 | 676.52 | 92.61 |
-| 5,000 | 768 | 4,347.93 | 100 | 10 | 0.4780 | 3,421.83 | 3,754.96 | 263.04 |
-| 10,000 | 768 | 8,665.76 | 100 | 10 | 0.3620 | 8,202.18 | 9,065.18 | 202.07 |
+### Baseline before neighbor-diversity selection
 
-Latency is arithmetic mean over 100 queries on a GitHub-hosted Ubuntu 22.04 runner. HNSW is substantially faster in this measured workload but recall degrades as collection size grows. This is not evidence of a universal speedup or production throughput. KD-tree is invoked with axis pruning disabled in the benchmark, so those timings must be interpreted as a traversal baseline and not as optimized KD-tree performance. The corpus generator repeats 20 topic templates with deterministic variants; it should be complemented with diverse, independently sourced and query-labelled data before making general retrieval claims.
+The first efSearch sweep showed that increasing search effort alone did not fix graph connectivity:
+
+| N | efSearch | Recall@10 | Brute force mean (µs) | HNSW mean (µs) |
+|---:|---:|---:|---:|---:|
+| 1,000 | 50–800 | 83.50% | 788.13 | 87–92 |
+| 5,000 | 50 | 47.80% | 3,994.60 | 180.10 |
+| 5,000 | 100–800 | 49.30% | 3,994.60 | 220–292 |
+| 10,000 | 50–800 | 36.20% | 8,060.26 | 136–145 |
+
+### After neighbor-diversity selection
+
+The C++ HNSW builder now applies the standard diversity heuristic when selecting new and reciprocal neighbors, filling unused degree slots with the nearest remaining candidates. The benchmark sweeps M={8,16,24}, efConstruction={100,200,400}, and efSearch={50,100,200,400,800}. The table below is the M=16, efConstruction=200 slice from the earlier completed artifact:
+
+| N | HNSW build (ms) | efSearch | Recall@10 | Brute force mean (µs) | HNSW mean (µs) | HNSW p50 (µs) | HNSW p95 (µs) |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1,000 | 1,915.63 | 50 | 100% | 466.59 | 124.82 | 121.62 | 170.31 |
+| 1,000 | 1,915.63 | 100 | 100% | 466.59 | 283.05 | 284.47 | 334.93 |
+| 1,000 | 1,915.63 | 200 | 100% | 466.59 | 445.60 | 436.94 | 498.49 |
+| 1,000 | 1,915.63 | 400 | 100% | 466.59 | 574.29 | 574.66 | 595.41 |
+| 1,000 | 1,915.63 | 800 | 100% | 466.59 | 691.83 | 690.13 | 708.72 |
+| 5,000 | 10,715.66 | 50 | 100% | 2,383.30 | 199.42 | 179.14 | 333.48 |
+| 5,000 | 10,715.66 | 100 | 100% | 2,383.30 | 243.56 | 230.69 | 341.61 |
+| 5,000 | 10,715.66 | 200 | 100% | 2,383.30 | 368.54 | 357.82 | 508.02 |
+| 5,000 | 10,715.66 | 400 | 100% | 2,383.30 | 784.61 | 785.19 | 924.02 |
+| 5,000 | 10,715.66 | 800 | 100% | 2,383.30 | 1,522.25 | 1,533.13 | 1,691.67 |
+| 10,000 | 20,866.18 | 50 | 97% | 4,691.32 | 241.91 | 226.61 | 365.89 |
+| 10,000 | 20,866.18 | 100 | 100% | 4,691.32 | 344.86 | 336.51 | 448.64 |
+| 10,000 | 20,866.18 | 200 | 100% | 4,691.32 | 466.76 | 452.95 | 575.74 |
+| 10,000 | 20,866.18 | 400 | 100% | 4,691.32 | 721.37 | 704.23 | 913.16 |
+| 10,000 | 20,866.18 | 800 | 100% | 4,691.32 | 1,663.01 | 1,651.91 | 2,005.38 |
+
+At 10K, efSearch=100 gives 100% Recall@10 at 344.86 µs mean versus 4,691.32 µs brute force (about 13.6× faster in this runner/workload). efSearch=50 is faster but measured 97% recall; efSearch=200 also reaches 100% recall but is slower. The diversity heuristic improves 10K recall from 36.2% to 100% at efSearch 100, while increasing HNSW build time from roughly 10.4 s to 20.9 s. This is a measured trade-off, not a production guarantee.
+
+The HNSW random-level generator uses a fixed seed of 42. Each configuration is measured once over 100 queries; p50/p95 describe the query sample, not run-to-run variance. The benchmark measures raw ANN search, not the full DocumentDB hybrid reranking endpoint. The source corpus remains deterministic templated technical text (20 topics with repeated variants), not a production customer corpus. Results should be complemented with independent datasets, repeated runs, and a sweep of M/efConstruction before making general retrieval claims. KD-Tree is not timed in the current sweep because cosine distance has no valid axis-aligned pruning lower bound; its earlier full-traversal comparison was not optimized KD-Tree performance.
 
 ## RAG evaluation evidence
 
@@ -34,11 +63,13 @@ The full 52-query run inserted 26 curated reference documents. Every query has e
 | Generated answers | 52 |
 | Mean generation time | 14.4638 s |
 
-With one relevant title per query, perfect precision at K=3 is 1/3, assuming three returned results. The reported context precision is consistent with this label design. The evaluator's PASS/MISS label measures whether the labelled title appears in the top-K results; it does not judge answer truth, citation correctness, abstention quality, or semantic completeness. Keyword coverage is a lexical diagnostic only and must not be described as factual accuracy.
+With one relevant title per query, perfect precision at K=3 is 1/3, assuming three returned results. The reported context precision is consistent with this label design. The evaluator's PASS/MISS label measures whether the labelled title appears in the top-K results; it does not judge answer truth, citation entailment, abstention quality, or semantic completeness. The answer-generation sample now reports citation presence and citation-index validity (whether each numeric [n] points to a returned context). This is a structural check only: it does not prove the cited passage supports the claim. Keyword coverage is a lexical diagnostic only and must not be described as factual accuracy.
+
+The latest Inspector-enabled PR run repeated retrieval over all 52 questions and generated 10 answers: Hit Rate@3 100%, MRR@3 95.83%, Context Precision@3 33.33%, answer keyword coverage 73.33%, and mean generation time 18.34 s. The 10-answer sample is smaller than the earlier 52-answer run, so keyword coverage and latency should not be compared as a controlled before/after improvement. The CI now uses `pipefail` so evaluator failures cannot be hidden by `tee`.
 
 ## Retrieval change in PR #1
 
-The PR expands the dense candidate pool, switches to brute-force candidate generation up to 256 stored items, and uses HNSW with a larger search effort at larger sizes. It reranks candidates with 0.78 cosine similarity and 0.22 lexical coverage, with extra weight on terms in titles. The generation prompt instructs the model to rely only on passages and cite passage numbers.
+The PR expands the dense candidate pool, switches to brute-force candidate generation up to 256 stored items, applies HNSW neighbor-diversity selection during graph construction, and uses HNSW with configurable search effort at larger sizes. It reranks candidates with 0.78 cosine similarity and 0.22 lexical coverage, with extra weight on terms in titles. The generation prompt instructs the model to rely only on passages and cite passage numbers.
 
 Limitations to investigate:
 - The lexical component cannot recover documents missing from the dense candidate pool.
@@ -49,9 +80,20 @@ Limitations to investigate:
 
 ## Security and deployment notes
 
-The application server blocks POST, PUT, PATCH, and DELETE when `PUBLIC_DEMO=true`. The public Docker image sets this environment variable by default. Docker Compose explicitly disables it for a localhost-bound integration environment, so CI can insert and clean up test documents. Keep that Compose port binding restricted to loopback. Do not expose the writable integration service publicly.
+The application server blocks all mutating methods and non-query POST routes when `PUBLIC_DEMO=true`. The read-only POST routes `/doc/search`, `/doc/ask`, and `/doc/inspect` remain available so public visitors can retrieve and inspect indexed evidence without changing stored data. The public Docker image sets this environment variable by default. Docker Compose explicitly disables it for a localhost-bound integration environment, so CI can insert and clean up test documents. Keep that Compose port binding restricted to loopback. Do not expose the writable integration service publicly.
 
 The app does not become production-secure solely by setting read-only mode. Review upload size, request limits, CORS allowlists, timeouts, persistent storage, concurrency and service isolation before public write access.
+
+The current hardening branch also adds:
+- A 1 MiB HTTP request-body ceiling before parsing or embedding.
+- Correct JSON string escaping and Unicode escape decoding; the API smoke test round-trips quotes, backslashes, control characters and emoji.
+- A `GET /metrics` Prometheus exposition endpoint with gauges for demo vectors, document chunks, embedding dimensions, Ollama availability and read-only mode.
+- A UI read-only badge and hidden mutation controls driven by the server's `readOnly` field. The server-side 403 guard remains the security boundary.
+- A read-only Retrieval Inspector tab and `/doc/inspect` endpoint showing semantic similarity, lexical coverage, hybrid score and ranked passage text; the API response contract for existing search/ask endpoints remains unchanged.
+- Container startup ownership repair for existing root-owned data volumes, followed by dropping the server process to UID/GID 10001.
+- Primary/backup snapshot fallback for both vector and document stores, with parsing completed in temporary collections before publishing records.
+
+The PR CI evaluates retrieval across all 52 curated questions and samples 10 answer generations to keep repeated pull-request runs practical. The earlier full 52-generation artifact remains a historical result; it is not replaced by the smaller PR-CI sample. The RAG workflow uses shell `pipefail` so a Python evaluator failure cannot be hidden by `tee`.
 
 ## Reproducibility commands
 
@@ -70,7 +112,7 @@ The last command removes containers but preserves named volumes. Do not append `
 
 ## Priorities
 
-1. Improve HNSW recall/latency trade-off with parameter sweeps and independent recall tests.
+1. Sweep HNSW M and efConstruction next; validate candidate-pool recall as well as Recall@10 and latency percentiles on independent datasets.
 2. Add a diverse corpus with multiple relevant passages per question and negative/abstention cases.
 3. Evaluate generated answer correctness, citation entailment and abstention with blinded human review or a validated judge protocol.
 4. Add tests for malformed/oversized requests, concurrent mutation, persistence crash recovery, duplicate IDs and index deletion.
