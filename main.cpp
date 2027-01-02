@@ -1014,6 +1014,9 @@ OllamaClient ollama(ollamaHost, 11434);
                             << "  gen model: "   << ollama.genModel << std::endl;
 
     httplib::Server svr;
+    // Bound untrusted request bodies before parsing or embedding. The UI's
+    // normal document workflow remains far below this 1 MiB ceiling.
+    svr.set_payload_max_length(1024 * 1024);
 
     const char* publicDemoEnv = std::getenv("PUBLIC_DEMO");
     const bool publicDemo = publicDemoEnv && std::string(publicDemoEnv) == "true";
