@@ -1339,6 +1339,7 @@ OllamaClient ollama(ollamaHost, 11434);
            << ",\"genModel\":"         << jS(ollama.genModel)
            << ",\"docCount\":"         << docDB.size()
            << ",\"docDims\":"          << docDB.getDims()
+           << ",\"readOnly\":"         << (publicDemo ? "true" : "false")
            << ",\"demoDims\":"         << DIMS
            << ",\"demoCount\":"        << db.size() << '}';
         res.set_content(ss.str(), "application/json");
