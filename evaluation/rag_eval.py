@@ -79,6 +79,13 @@ def main():
         print("PASS | empty-index abstention | no contexts and no generation required")
 
     try:
+        for doc in golden["documents"]:
+            result = request_json(args.base_url, "/doc/insert", "POST", doc)
+            ids = result.get("ids", [])
+            if not ids:
+                raise RuntimeError(f"Document insertion returned no IDs: {doc['title']}")
+            inserted_ids.extend(ids)
+
         # Exercise the diagnostic Inspector contract once per integration run.
         probe = golden["queries"][0]
         inspected = request_json(
@@ -95,13 +102,6 @@ def main():
             if not all(0.0 <= float(hit[field]) <= 1.0 for field in
                        ("semanticScore", "lexicalCoverage", "hybridScore", "distance")):
                 raise RuntimeError("Retrieval Inspector returned an out-of-range score")
-
-        for doc in golden["documents"]:
-            result = request_json(args.base_url, "/doc/insert", "POST", doc)
-            ids = result.get("ids", [])
-            if not ids:
-                raise RuntimeError(f"Document insertion returned no IDs: {doc['title']}")
-            inserted_ids.extend(ids)
 
         for index, case in enumerate(golden["queries"]):
             retrieved = request_json(
