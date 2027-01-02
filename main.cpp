@@ -1342,9 +1342,9 @@ OllamaClient ollama(ollamaHost, 11434);
         // while preserving the existing response schema.
         if (hits.empty()) {
             std::ostringstream empty;
-            empty << "{\\"answer\\":" << jS("I could not find that information in the indexed documents.")
-                  << ",\\"model\\":" << jS(ollama.genModel)
-                  << ",\\"contexts\\":[],\\"docCount\\":" << docDB.size() << '}';
+            empty << "{\"answer\":" << jS("I could not find that information in the indexed documents.")
+                  << ",\"model\":" << jS(ollama.genModel)
+                  << ",\"contexts\":[],\"docCount\":" << docDB.size() << '}';
             res.set_content(empty.str(), "application/json");
             return;
         }
