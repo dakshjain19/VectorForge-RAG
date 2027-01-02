@@ -9,7 +9,11 @@ FROM ubuntu:22.04 AS runner
 WORKDIR /app
 COPY --from=builder /app/db .
 COPY --from=builder /app/index.html .
-RUN mkdir -p /app/data
+# Run the service as an unprivileged numeric user. The data directory is
+# owned by that user so the named volume remains writable after Docker's
+# initial volume copy-up.
+RUN mkdir -p /app/data && chown 10001:10001 /app/data
 ENV SERVER_HOST=0.0.0.0 PUBLIC_DEMO=true
 EXPOSE 8080
+USER 10001:10001
 CMD ["./db"]
