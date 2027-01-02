@@ -18,6 +18,7 @@
 #include <fstream>
 #include <climits>
 #include <cstdint>
+#include <limits>
 #include <filesystem>
 #include <tuple>
 #include <cstdlib>
