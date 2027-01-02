@@ -31,5 +31,5 @@ jobs:
             sleep 1
           done
           grep -q '"docCount":' /tmp/vectorforge-status.json
-          test "$(docker exec vectorforge-pr id -u)" = "10001"
-          docker exec vectorforge-pr sh -c 'test -w /app/data'
+          docker exec vectorforge-pr sh -c "grep '^Uid:' /proc/1/status" | grep -q '10001'
+          docker exec vectorforge-pr setpriv --reuid=10001 --regid=10001 --clear-groups test -w /app/data
