@@ -489,7 +489,7 @@ The curated regression corpus in `evaluation/rag_eval.json` contains **26 refere
 python3 evaluation/rag_eval.py --base-url http://127.0.0.1:8080
 ```
 
-The retrieval gate requires at least 0.80 Hit Rate@K. Answer-keyword coverage is diagnostic rather than a strict pass/fail gate: keyword presence does not prove factual correctness, and correct paraphrases may use different wording. This is a larger regression set, but it is still curated and not an independent human-reviewed benchmark.
+The retrieval gate requires at least 0.80 Hit Rate@K. Answer-keyword coverage is diagnostic rather than a strict pass/fail gate: keyword presence does not prove factual correctness, and correct paraphrases may use different wording. The evaluator also reports citation presence and whether numeric citation indices refer to returned passages; this is a structural check, not proof that the cited passage entails the claim. This is a larger regression set, but it is still curated and not an independent human-reviewed benchmark.
 
 ### ANN scale and recall benchmark
 
