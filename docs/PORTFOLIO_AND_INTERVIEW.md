@@ -12,7 +12,7 @@ VectorForge-RAG is an educational C++ vector database and local retrieval-augmen
 4. **Generation:** the retrieved passages are placed into a constrained prompt; the model is instructed to abstain if evidence is missing and cite passage numbers.
 5. **Serving:** a C++ HTTP server exposes vector and document routes; the browser UI calls those endpoints.
 6. **Persistence:** versioned binary snapshots use bounded reads and temporary-file replacement with a backup.
-7. **Operations:** Docker Compose runs the app and Ollama; CI runs compile/smoke, ANN and full RAG evaluation jobs.
+7. **Operations:** Docker Compose runs the app and Ollama; the API exposes Prometheus gauges, the public image defaults to read-only mode, and CI runs compile/smoke, ANN and RAG regression jobs.
 
 ## Honest measured evidence
 
@@ -52,7 +52,7 @@ The ANN text generator is deterministic and template-based (20 technical topics 
 ### Deployment
 - Explain why Compose uses a writable, localhost-bound test service while the public image defaults to read-only mode.
 - Explain the Ollama model download and cold-start trade-offs.
-- Discuss persistent volumes, health checks, logs, resource constraints and secret-free public deployment.
+- Discuss persistent volumes, root-owned-volume migration, the non-root runtime UID, health checks, Prometheus gauges, logs, resource constraints and secret-free public deployment.
 
 ## Strong answer to “What would you improve next?”
 
