@@ -335,7 +335,11 @@ Open your browser at `http://localhost:8080`. The service binds to loopback by d
 3. Click **⚡ EMBED & INSERT**
 4. Long documents are automatically split into overlapping 250-word chunks
 
-### Tab 3: Ask AI (RAG Pipeline)
+### Tab 3: Retrieval Inspector
+
+Use the Inspector tab to run hybrid retrieval without generating an answer. It displays ranked passages and their semantic similarity, lexical coverage, and weighted hybrid score.
+
+### Tab 4: Ask AI (RAG Pipeline)
 
 1. Insert some documents in Tab 2 first
 2. Type a question about your documents
