@@ -61,6 +61,26 @@ PID=$!
 wait_for_server
 curl -fsS http://127.0.0.1:8080/items | grep -q 'persistence-smoke-test'
 
+# Quotes, backslashes, control characters and Unicode must round-trip as valid JSON.
+python3 - <<'PY'
+import json
+import urllib.request
+
+base = "http://127.0.0.1:8080"
+metadata = 'quoted "text" \\ path\nline\tcontrol\x01 emoji 😀'
+payload = {"metadata": metadata, "category": "test",
+           "embedding": [0.2] * 16}
+request = urllib.request.Request(
+    base + "/insert", data=json.dumps(payload).encode(),
+    headers={"Content-Type": "application/json"}, method="POST")
+with urllib.request.urlopen(request, timeout=10) as response:
+    json.loads(response.read().decode())
+with urllib.request.urlopen(base + "/items", timeout=10) as response:
+    items = json.loads(response.read().decode())
+assert any(item["metadata"] == metadata for item in items)
+print("JSON string escaping round-trip passed.")
+PY
+
 # The public image must reject all state-changing requests server-side.
 kill "$PID"
 wait "$PID" 2>/dev/null || true
